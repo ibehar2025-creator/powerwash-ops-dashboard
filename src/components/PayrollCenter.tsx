@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { CalendarClock, Check, CheckCircle2, ChevronDown, ChevronUp, Plus, RefreshCw, Save, WalletCards } from "lucide-react";
 import { addPayrollAdjustment, createPayrollRun, finalizePayrollRun, loadOwnerPayroll, recordPayrollPayment } from "../lib/api";
 import { salesRequest } from "../lib/sales";
@@ -37,6 +37,7 @@ export function PayrollCenter({ employees, onChanged }: { employees: EmployeePro
   const [message, setMessage] = useState("");
   const [historyOpen, setHistoryOpen] = useState(false);
   const [selectedRunId, setSelectedRunId] = useState("");
+  const weekDetailsRef = useRef<HTMLElement>(null);
   const [correctionOpen, setCorrectionOpen] = useState(false);
   const [salesmen, setSalesmen] = useState<OwnerSales["salesmen"]>([]);
   const [correctionPerson, setCorrectionPerson] = useState("");
@@ -128,7 +129,7 @@ export function PayrollCenter({ employees, onChanged }: { employees: EmployeePro
       <button className="primary-button gap-2 sm:col-span-2" disabled={Boolean(working)}><Save size={16}/>{working==="correction"?"Saving...":"Save correction"}</button>
     </form>}</div>
     <label className="block max-w-md text-sm font-semibold">Payment week<select aria-label="Payment week" className="mt-2 w-full rounded-lg border border-slate-200 bg-white p-3 text-base dark:border-slate-700 dark:bg-slate-900" value={selectedRunId} onChange={event => setSelectedRunId(event.target.value)}><option value="">Current payment week</option>{snapshot?.runs.map(run => <option key={run.id} value={run.id}>{displayDate(run.periodStart)} - {run.status}</option>)}</select></label>
-    {preview && <section className="min-w-0 border-y border-slate-200 dark:border-slate-800">
+    {preview && <section ref={weekDetailsRef} className="min-w-0 border-y border-slate-200 dark:border-slate-800">
       <div className="grid gap-4 border-b border-slate-200 py-5 dark:border-slate-800 sm:grid-cols-[minmax(0,1fr)_auto]"><div className="min-w-0"><p className="text-xs font-semibold text-slate-500 dark:text-slate-400">Week of {displayDate(preview.periodStart)}</p><p className="mt-1 break-all text-3xl font-bold text-ink dark:text-white">{currency.format(weeklyTotal)}</p><p className="mt-1 text-sm text-slate-500">{totals.length} contractor{totals.length === 1 ? "" : "s"} · through {displayDate(preview.periodEnd)}</p></div><div className="flex items-center gap-3"><CalendarClock size={20} className="shrink-0 text-lagoon" /><div><p className="text-xs font-semibold text-slate-500">Pay by</p><p className="mt-1 font-bold">{displayDate(preview.payday)}</p></div></div></div>
       <div className="p-4 sm:p-6"><div className="space-y-3">{totals.map((person) => {
         const paid = paidIds.has(person.employeeId);
@@ -144,11 +145,11 @@ export function PayrollCenter({ employees, onChanged }: { employees: EmployeePro
         {!selectedRunId && Boolean(defaultPreview?.missingApprovals) && <p className="mt-4 rounded-lg bg-amber-50 p-3 text-sm text-amber-800 dark:bg-amber-500/10 dark:text-amber-200">{defaultPreview?.missingApprovals} completed-job submission{defaultPreview?.missingApprovals === 1 ? " is" : "s are"} still waiting for approval and not included yet.</p>}
       </div>
     </section>}
-    <section className="rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900"><button className="flex w-full items-center justify-between p-4 text-left font-semibold text-ink dark:text-white" onClick={() => setHistoryOpen((value) => !value)}><span>Previous payment weeks</span>{historyOpen ? <ChevronUp size={18} /> : <ChevronDown size={18} />}</button>{historyOpen && <div className="border-t border-slate-200 p-4 dark:border-slate-800"><div className="space-y-2">{snapshot?.runs.filter((run) => run.id !== currentRun?.id).map((run) => <HistoryRow key={run.id} run={run} />)}{!snapshot?.runs.filter((run) => run.id !== currentRun?.id).length && <p className="text-sm text-slate-500">No previous weekly payment records.</p>}</div></div>}</section>
+    <section className="rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900"><button className="flex w-full items-center justify-between p-4 text-left font-semibold text-ink dark:text-white" onClick={() => setHistoryOpen((value) => !value)}><span>Previous payment weeks</span>{historyOpen ? <ChevronUp size={18} /> : <ChevronDown size={18} />}</button>{historyOpen && <div className="border-t border-slate-200 p-4 dark:border-slate-800"><div className="space-y-2">{snapshot?.runs.filter((run) => run.id !== currentRun?.id).map((run) => <HistoryRow key={run.id} run={run} onSelect={() => { setSelectedRunId(run.id); weekDetailsRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }); }} />)}{!snapshot?.runs.filter((run) => run.id !== currentRun?.id).length && <p className="text-sm text-slate-500">No previous weekly payment records.</p>}</div></div>}</section>
     <p className="px-1 text-xs leading-5 text-slate-500 dark:text-slate-400">This page tracks internal contractor earnings and payment status only. It does not calculate taxes or create tax forms.</p>
   </div>;
 }
 
-function HistoryRow({ run }: { run: PayrollRun }) {
-  return <div className="flex flex-col gap-2 rounded-lg border border-slate-200 p-3 dark:border-slate-700 sm:flex-row sm:items-center sm:justify-between"><div><p className="font-semibold text-ink dark:text-white">{displayDate(run.periodStart)} – {displayDate(run.periodEnd)}</p><p className="text-xs text-slate-500">Pay date {displayDate(run.payday)}</p></div><div className="flex items-center gap-3"><strong>{currency.format(run.netPay)}</strong><span className={`rounded-md px-2 py-1 text-xs font-bold ${run.status === "paid" ? "bg-emerald-100 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-200" : "bg-amber-100 text-amber-700 dark:bg-amber-500/15 dark:text-amber-200"}`}>{run.status === "paid" ? "Paid" : "Payment due"}</span></div></div>;
+function HistoryRow({ run, onSelect }: { run: PayrollRun; onSelect: () => void }) {
+  return <button type="button" onClick={onSelect} aria-label={`View payment week ${displayDate(run.periodStart)} through ${displayDate(run.periodEnd)}`} className="flex w-full flex-col gap-2 rounded-lg border border-slate-200 p-3 text-left transition hover:border-lagoon focus-visible:outline focus-visible:outline-2 focus-visible:outline-lagoon dark:border-slate-700 sm:flex-row sm:items-center sm:justify-between"><div><p className="font-semibold text-ink dark:text-white">{displayDate(run.periodStart)} – {displayDate(run.periodEnd)}</p><p className="text-xs text-slate-500">Pay date {displayDate(run.payday)} · View details</p></div><div className="flex items-center gap-3"><strong>{currency.format(run.netPay)}</strong><span className={`rounded-md px-2 py-1 text-xs font-bold ${run.status === "paid" ? "bg-emerald-100 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-200" : "bg-amber-100 text-amber-700 dark:bg-amber-500/15 dark:text-amber-200"}`}>{run.status === "paid" ? "Paid" : run.status === "draft" ? "Needs confirmation" : "Payment due"}</span></div></button>;
 }
