@@ -2291,6 +2291,29 @@ app.post("/api/employee/contracts", requireDatabase, allowEmployeeOrOwner, async
   }
 });
 
+app.delete("/api/owner/team-accounts/:id", requireDatabase, requireOwner, async (req, res, next) => {
+  if (req.body?.confirmation !== "DELETE") return res.status(400).json({ error: "Type DELETE to confirm account deletion." });
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(req.params.id)) return res.status(400).json({ error: "Invalid account ID." });
+  const client = await pool.connect();
+  try {
+    await client.query("begin");
+    const deletedIdentity = `deleted:${req.params.id}`;
+    const result = await client.query(
+      `update user_accounts set google_sub = $2, email = $3, name = 'Deleted account', picture_url = '', phone = '',
+         profile_overrides = '{}'::jsonb, active = false, updated_at = now()
+       where id = $1 and role in ('employee', 'salesman') and google_sub not like 'deleted:%' returning id, role`,
+      [req.params.id, deletedIdentity, `${deletedIdentity}@invalid.local`],
+    );
+    if (!result.rows[0]) { await client.query("rollback"); return res.status(404).json({ error: "Team account was not found." }); }
+    await client.query("delete from auth_sessions where user_id = $1", [req.params.id]);
+    await client.query("delete from push_subscriptions where user_id = $1", [req.params.id]);
+    await client.query("insert into activity_log (actor_id, action, entity_type, entity_id, details) values ($1, $2, $3, $4, $5::jsonb)", [req.authUser.id, "delete_team_account", "account", req.params.id, JSON.stringify({ role: result.rows[0].role })]);
+    await client.query("commit");
+    res.json({ deleted: true });
+  } catch (error) { await client.query("rollback"); next(error); }
+  finally { client.release(); }
+});
+
 app.get("/api/owner/operations", requireDatabase, requireOwner, async (_req, res, next) => {
   try {
     const [employees, assignments, earnings, contracts, payouts] = await Promise.all([
