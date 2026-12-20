@@ -14,7 +14,7 @@ export function OwnerTeamView({ operations, jobs, customerNames, onRefresh, sect
   const [error, setError] = useState("");
   const assignmentMap = useMemo(() => new Map(operations.assignments.map((item) => [item.jobId, item])), [operations.assignments]);
   const upcoming = jobs.filter((job) => job.date >= isoToday() && job.status !== "canceled").slice(0, 40);
-  const assignedJobs = jobs.filter((job) => assignmentMap.has(job.id)).sort((a, b) => b.date.localeCompare(a.date));
+  const assignedJobs = jobs.filter((job) => job.date >= isoToday() && assignmentMap.has(job.id)).sort((a, b) => a.date.localeCompare(b.date));
   const [commissionSearch, setCommissionSearch] = useState("");
   const matchingAssignments = assignedJobs.filter((job) => `${customerNames.get(job.customerId) ?? ""} ${job.address} ${job.date}`.toLowerCase().includes(commissionSearch.toLowerCase()));
   async function run(key: string, action: () => Promise<unknown>) { setWorking(key); setError(""); try { await action(); await onRefresh(); } catch (nextError) { setError(nextError instanceof Error ? nextError.message : "The action failed."); } finally { setWorking(""); } }
