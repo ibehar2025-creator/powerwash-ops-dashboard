@@ -2294,7 +2294,7 @@ app.post("/api/employee/contracts", requireDatabase, allowEmployeeOrOwner, async
 app.get("/api/owner/operations", requireDatabase, requireOwner, async (_req, res, next) => {
   try {
     const [employees, assignments, earnings, contracts, payouts] = await Promise.all([
-      pool.query("select * from user_accounts where role = 'employee' order by active desc, name asc"),
+      pool.query("select * from user_accounts where role = 'employee' and google_sub not like 'deleted:%' order by active desc, name asc"),
       pool.query(`select ja.*, ua.name as employee_name from job_assignments ja join user_accounts ua on ua.id = ja.employee_id order by assigned_at desc`),
       pool.query(`${earningSelect} order by es.created_at desc`),
       pool.query(`select cs.*, ua.name as employee_name from contract_submissions cs join user_accounts ua on ua.id = cs.employee_id order by cs.created_at desc`),
@@ -2328,7 +2328,7 @@ app.patch("/api/owner/employees/:id", requireDatabase, requireOwner, async (req,
        window_washing_commission_pct = coalesce($4, window_washing_commission_pct),
        upsell_commission_pct = coalesce($5, upsell_commission_pct), contract_bonus_pct = coalesce($6, contract_bonus_pct),
        tip_share_pct = coalesce($7, tip_share_pct), updated_at = now()
-       where id = $1 and role = 'employee' returning *`,
+       where id = $1 and role = 'employee' and google_sub not like 'deleted:%' returning *`,
       [req.params.id, req.body.active, req.body.pressureWashingCommissionPct, req.body.windowWashingCommissionPct, standardUpsellCommissionPct, req.body.contractBonusPct, req.body.tipSharePct],
     );
     if (!result.rows[0]) return res.status(404).json({ error: "Employee was not found." });
