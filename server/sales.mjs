@@ -175,7 +175,7 @@ export function installSalesRoutes(app, {pool,requireDatabase,requireOwner,runSh
     if(!Object.hasOwn(req.body,'active')&&!Object.hasOwn(req.body,'commissionPct'))return res.status(400).json({error:'Choose an active status or commission percentage.'});
     if(Object.hasOwn(req.body,'active')&&typeof req.body.active!=='boolean')return res.status(400).json({error:'Choose an active status.'});
     if(Object.hasOwn(req.body,'commissionPct')&&(!Number.isFinite(Number(req.body.commissionPct))||Number(req.body.commissionPct)<0||Number(req.body.commissionPct)>1))return res.status(400).json({error:'Commission percentage must be between 0% and 100%.'});
-    const result=await pool.query("update user_accounts set active=coalesce($2,active),sales_commission_pct=coalesce($3,sales_commission_pct),updated_at=now() where id=$1 and role='salesman' returning id",[req.params.id,req.body.active,req.body.commissionPct]);
+    const result=await pool.query("update user_accounts set active=coalesce($2,active),sales_commission_pct=coalesce($3,sales_commission_pct),updated_at=now() where id=$1 and role='salesman' and google_sub not like 'deleted:%' returning id",[req.params.id,req.body.active,req.body.commissionPct]);
     if(!result.rows[0])return res.status(404).json({error:'Salesman not found.'});
     if(req.body.active===false)await pool.query('delete from auth_sessions where user_id=$1',[req.params.id]);
     await audit(req.authUser.id,'salesman_settings','account',req.params.id,{active:req.body.active,commissionPct:req.body.commissionPct});res.json({saved:true});
