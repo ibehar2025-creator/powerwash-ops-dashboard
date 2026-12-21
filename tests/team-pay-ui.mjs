@@ -20,18 +20,21 @@ try {
     const jobs=[{id:'completed-job',customerId:'customer',date:'2026-10-04',time:'09:00',address:'123 Example Street',serviceType:'Windows',status:'completed',price:250},{id:'future-job',customerId:'future-customer',date:'2099-10-11',time:'10:00',address:'456 Example Street',serviceType:'Windows',status:'scheduled',price:450}];
     const operations={employees:[employee],assignments:[{jobId:'future-job',employeeId:employee.id,employeeName:employee.name,originalJobPrice:450,baseCommissionPct:.22,commissionRateSource:'service'}],contracts:[],payouts:[],earnings:[{id:'earning',jobId:'completed-job',employeeId:employee.id,employeeName:employee.name,customerName:'Test Customer',jobDate:'2026-10-04',status:'pending',baseEarnings:55,upsellEarnings:0,tipEarnings:0,contractEarnings:0,gasCost:19.85,reimbursementItems:[{name:'Gas',cost:12.75},{name:'Supplies',cost:7.10}],totalEarnings:74.85}],reimbursements:[{id:'request',employeeId:employee.id,employeeName:employee.name,expenseDate:'2026-10-04',items:[{name:'Insurance',cost:75}],amount:75,notes:'Monthly coverage',status:'pending'}]};
     const sales={salesmen:[{id:'sales',name:'Test Salesman',email:'sales@example.invalid',active:true,pictureUrl:'',commissionPct:0.20}],commissions:[{id:'credit',jobId:'completed-job',salesmanId:'sales',salesmanName:'Test Salesman',customerName:'Test Customer',jobDate:'2026-10-04',status:'pending',servicePrice:450,currentServicePrice:450,rate:0.20,amount:90,workerPending:true}],notifications:[]};
+    let workerType=null;
     let run,profileSaved=false,assigned=false,commissionSaved=false,payments=0;
     const context=await browser.newContext({viewport}),page=await context.newPage(),errors=[];
-    page.on('pageerror',error=>errors.push(error.message));
+    page.setDefaultTimeout(6500);page.on('pageerror',error=>errors.push(error.message));
     await page.addInitScript(seed=>{window.seed=seed;document.addEventListener('DOMContentLoaded',()=>{document.documentElement.classList.add('dark');document.body.style.background='#020617';});},{operations,jobs});
     await page.route('**/api/**',async route=>{
       const path=new URL(route.request().url()).pathname,method=route.request().method(),body=method==='GET'?null:route.request().postDataJSON();let result={};
+      if(path==='/api/workforce/admin')result={people:[{...employee,worker_type:workerType,days:[],week:{}},{id:'sales',name:'Test Salesman',days:[],week:{}}],events:[],changes:[],docs:[],signatures:[],today:'2026-10-04'};
+      if(path==='/api/workforce/classify'){assert.equal(body.person,'worker');workerType=body.kind;}
       if(path==='/api/owner/operations')result=operations;
       if(path==='/api/owner/sales')result=sales;
       if(path==='/api/owner/employees/worker'){assert.equal(body.pressureWashingCommissionPct,.25);assert.equal(body.windowWashingCommissionPct,.22);Object.assign(employee,body);profileSaved=true;result=employee;}
       if(path==='/api/owner/salesmen/sales'){sales.salesmen[0].active=body.active;result=sales.salesmen[0];}
       if(path==='/api/owner/assignments'){assert.equal(body.jobId,'future-job');assert.equal(body.employeeId,'worker');assigned=true;result=operations.assignments[0];}
-      if(path==='/api/owner/assignments/future-job/commission'){assert.equal(body.baseCommissionPct,.4);operations.assignments[0].baseCommissionPct=.4;commissionSaved=true;result=operations.assignments[0];}
+      if(path==='/api/owner/assignments/future-job/commission'){assert.equal(body.baseCommissionPct,.4);operations.assignments[0].baseCommissionPct=.4;operations.assignments[0].commissionRateSource='manual';commissionSaved=true;result=operations.assignments[0];}
       if(path==='/api/owner/earnings/earning/review'){assert.equal(body.decision,'approved');operations.earnings[0].status='approved';sales.commissions[0].workerPending=false;result=operations.earnings[0];}
       if(path==='/api/owner/reimbursements/request/review'){assert.equal(body.decision,'approved');operations.reimbursements[0].status='approved';result=operations.reimbursements[0];}
       if(path==='/api/owner/sales-commissions/credit/review'){assert.equal(body.decision,'approved');sales.commissions[0].status='approved';result=sales.commissions[0];}
@@ -49,7 +52,12 @@ try {
       assert.notEqual(path,'/api/owner/payouts');await route.fulfill({json:result});
     });
     await page.goto(`http://127.0.0.1:${server.address().port}`);await page.getByText('Test Salesman',{exact:true}).waitFor();
-    const person=page.locator('article').filter({hasText:'worker@example.invalid'});await person.getByLabel('Pressure washing',{exact:true}).fill('25');await person.getByRole('button',{name:'Save employee settings'}).click();
+    await page.getByRole('button',{name:'Classification for Test Employee'}).click();
+    await page.locator('dialog select').selectOption('employee');
+    await page.getByRole('button',{name:'Save classification'}).click();
+    await page.getByText('Employee',{exact:true}).first().waitFor();
+    assert.equal(workerType,'employee');
+    const person=page.locator('article').filter({hasText:'worker@example.invalid'});await person.getByLabel('Pressure washing %',{exact:true}).fill('25');await person.getByRole('button',{name:'Save employee settings'}).click();
     await page.getByRole('button',{name:'Deactivate',exact:true}).click();await page.getByRole('button',{name:'Activate',exact:true}).waitFor();await page.getByRole('button',{name:'Activate',exact:true}).click();
     await page.screenshot({path:`artifacts/team-pay-people-${viewport.width}.png`,fullPage:true});
     await page.getByRole('tab',{name:'Assignments',exact:true}).click();await page.getByLabel('Assigned employee').selectOption('worker');
@@ -63,7 +71,7 @@ try {
     await page.locator('article').filter({hasText:'Test Salesman · Test Customer'}).getByRole('button',{name:'Approve',exact:true}).click();
     assert.equal(await page.getByRole('tab',{name:'Review',exact:true}).getAttribute('aria-selected'),'true');
     await page.screenshot({path:`artifacts/team-pay-review-${viewport.width}.png`,fullPage:true});
-    await page.getByRole('tab',{name:'Payments',exact:true}).click();await page.getByRole('heading',{name:'Weekly contractor payments'}).waitFor();
+    await page.getByRole('tab',{name:'Payments',exact:true}).click();await page.getByRole('heading',{name:'Weekly team payments'}).waitFor();
     await page.getByText('View earnings included',{exact:true}).first().click();await page.getByText('Insurance: $75.00',{exact:true}).waitFor();await page.getByText('Gas: $12.75; Supplies: $7.10',{exact:true}).waitFor();
     assert.ok((await page.getByRole('tabpanel').innerText()).includes('$239.85'));
     await page.getByRole('button',{name:'Confirm weekly amounts'}).click();await page.getByRole('button',{name:'Mark paid',exact:true}).first().click();await page.getByRole('button',{name:'Mark paid',exact:true}).click();await page.getByRole('button',{name:'Mark paid',exact:true}).waitFor({state:'detached'});
@@ -77,7 +85,7 @@ try {
     await page.getByRole('tab',{name:'People',exact:true}).click();await page.getByRole('button',{name:'Refresh team and pay'}).click();
     await page.waitForFunction(()=>!document.querySelector('button[aria-label="Refresh team and pay"]').disabled);
     await page.evaluate(()=>{document.documentElement.classList.remove('dark');document.body.style.background='#f1f5f9';});
-    await page.waitForFunction(()=>getComputedStyle(document.querySelector('.text-button')).color==='rgb(71, 85, 105)');
+    await page.waitForFunction(()=>getComputedStyle(document.querySelector('article .text-button')).color==='rgb(71, 85, 105)');
     await page.screenshot({path:`artifacts/team-pay-people-light-${viewport.width}.png`,fullPage:true});assert.deepEqual(errors,[]);
     console.log(`Team & Pay ${viewport.width}: accounts, activation, assignments, per-job rates, keyboard tabs, three approvals, itemized reimbursements, two payouts, refreshed summaries, no overflow passed`);await context.close();
   }

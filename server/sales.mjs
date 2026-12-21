@@ -168,8 +168,8 @@ export function installSalesRoutes(app, {pool,requireDatabase,requireOwner,runSh
     res.json(toLead(result.rows[0]));
   }));
   app.get('/api/owner/sales',requireDatabase,requireOwner,route(async(_req,res)=>{
-    const [people,credits,events]=await Promise.all([pool.query("select id,name,email,picture_url,active,sales_commission_pct from user_accounts where role='salesman' and google_sub not like 'deleted:%' order by name"),pool.query(`${creditQuery} order by j.date desc`),pool.query('select * from sales_notifications where user_id is null order by created_at desc limit 100')]);
-    res.json({salesmen:people.rows.map(row=>({...row,pictureUrl:row.picture_url,commissionPct:Number(row.sales_commission_pct)})),commissions:credits.rows.map(toCredit),notifications:events.rows});
+    const [people,credits,events]=await Promise.all([pool.query("select id,name,email,picture_url,active,worker_type,sales_commission_pct from user_accounts where role='salesman' and google_sub not like 'deleted:%' order by name"),pool.query(`${creditQuery} order by j.date desc`),pool.query('select * from sales_notifications where user_id is null order by created_at desc limit 100')]);
+    res.json({salesmen:people.rows.map(row=>({...row,workerType:row.worker_type,pictureUrl:row.picture_url,commissionPct:Number(row.sales_commission_pct)})),commissions:credits.rows.map(toCredit),notifications:events.rows});
   }));
   app.patch('/api/owner/salesmen/:id',requireDatabase,requireOwner,route(async(req,res)=>{
     if(!Object.hasOwn(req.body,'active')&&!Object.hasOwn(req.body,'commissionPct'))return res.status(400).json({error:'Choose an active status or commission percentage.'});

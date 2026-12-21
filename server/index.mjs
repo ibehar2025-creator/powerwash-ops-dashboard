@@ -1,3 +1,4 @@
+import {ensureWorkforce,installWorkforce,weeklyReminder} from "./workforce.mjs";
 import express from "express";
 import cors from "cors";
 import { createHash, createPublicKey, randomBytes, randomUUID, verify } from "node:crypto";
@@ -507,6 +508,7 @@ const toSolicitation = (row) => ({
 });
 
 const toEmployeeProfile = (row) => ({
+  workerType:row.worker_type,
   id: row.id,
   name: row.name,
   email: row.email,
@@ -796,7 +798,7 @@ async function verifyGoogleCredential(credential) {
   return { googleSub: claims.sub, email: claims.email.toLowerCase(), name: claims.name || claims.email, pictureUrl: claims.picture || "" };
 }
 
-const toAuthUser = (row) => ({ id: row.id, email: row.email, name: row.name, pictureUrl: row.picture_url, phone: row.phone ?? "", age: row.age, role: row.role });
+const toAuthUser = (row) => ({ id: row.id, email: row.email, name: row.name, pictureUrl: row.picture_url, phone: row.phone ?? "", age: row.age, role: row.role, workerType:row.worker_type });
 
 async function createSession(res, userId) {
   const token = randomBytes(32).toString("base64url");
@@ -1305,6 +1307,7 @@ app.delete("/api/auth/account", requireDatabase, requireAuth, async (req, res, n
 });
 
 app.use("/api", requireAuth);
+installWorkforce(app,pool,requireOwner,sendPushToRole);
 
 app.post("/api/issues", requireDatabase, async (req, res, next) => {
   try {
@@ -2556,7 +2559,7 @@ app.post("/api/owner/payouts", requireDatabase, requireOwner, async (req, res, n
     const requests = await client.query("select rr.*,ua.name as employee_name from reimbursement_requests rr join user_accounts ua on ua.id=rr.employee_id where rr.id=any($1::uuid[]) order by rr.id for update of rr", [reimbursementIds]);
     if (requests.rows.length !== reimbursementIds.length || requests.rows.some(row => row.status !== 'approved')) return res.status(400).json({ error: "Every reimbursement must be approved and unpaid." });
     const requestLinked = await client.query("select 1 from payroll_run_lines where reimbursement_request_id=any($1::uuid[]) limit 1", [reimbursementIds]);
-    if (requestLinked.rows[0]) return res.status(409).json({ error: "These reimbursements are included in weekly payroll. Record payment from Contractor Pay." });
+    if (requestLinked.rows[0]) return res.status(409).json({ error: "These reimbursements are included in weekly payroll. Record payment from Team & Pay." });
     const payrollLinked = await client.query("select 1 from payroll_run_lines where earning_submission_id = any($1::uuid[]) limit 1", [earningIds]);
     if (payrollLinked.rows[0]) return res.status(409).json({ error: "These earnings are already included in weekly payroll. Record payment from the Payroll tab." });
     const rows = await client.query(`${earningSelect} where es.id = any($1::uuid[]) and es.status = 'approved'`, [earningIds]);
@@ -2797,7 +2800,7 @@ async function sendTuesdayContractorPayReminder(now = new Date()) {
     : "";
   const ownerIds = owners.rows.map((row) => row.id);
   await sendPushToUsers(ownerIds, {
-    title: "Contractor pay is due today",
+    title: "Team pay is due today",
     body: `$${amount.toFixed(2)} is ready for the week of ${period.periodStart}–${period.periodEnd}.${approvalNote}`,
     tag: notificationKey,
   });
@@ -2812,11 +2815,15 @@ async function startServer() {
   await ensureMapSchema();
   await ensureSalesSchema(pool);
   await ensureReimbursementSchema(pool);
+  await ensureWorkforce(pool);
   await refreshServiceCommissionRates(pool);
   app.listen(port, "0.0.0.0", () => {
     console.log(`The Powerwashing Pros dashboard listening on ${port}`);
   });
   void sendTuesdayContractorPayReminder().catch((error) => console.error("Unable to send contractor payday reminder", error));
+  const checkWeek=()=>{if(pushEnabled&&pool)void weeklyReminder(pool,sendPushToUsers).catch(console.error)};
+  checkWeek();
+  setInterval(checkWeek,30*60*1000).unref();
   const paydayReminderInterval = setInterval(
     () => void sendTuesdayContractorPayReminder().catch((error) => console.error("Unable to send contractor payday reminder", error)),
     30 * 60 * 1000,

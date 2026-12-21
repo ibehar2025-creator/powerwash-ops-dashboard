@@ -1,3 +1,4 @@
+import { WorkerTools } from "./WorkerTools";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { BadgeDollarSign, Bell, BriefcaseBusiness, CalendarDays, Check, ChevronLeft, ChevronRight, DollarSign, FileSignature, Home, MapPinned, Menu, Navigation, Phone, Plus, RefreshCw, Save, Sparkles, X } from "lucide-react";
@@ -38,8 +39,10 @@ function statusStyle(status: string) {
   return "bg-blue-100 text-blue-700 dark:bg-blue-500/15 dark:text-blue-200";
 }
 
-export function EmployeeWorkspace({ preview, onExitPreview }: { preview?: boolean; onExitPreview?: () => void }) {
+export function EmployeeWorkspace({ preview, contractor=false, onExitPreview }: { contractor?:boolean; preview?: boolean; onExitPreview?: () => void }) {
   const { user } = useAuth();
+  const isContractor=preview?contractor:user.workerType==="contractor";
+  const isEmployee=preview?!contractor:user.workerType==="employee";
   const [data, setData] = useState<EmployeeWorkspaceSnapshot | null>(null);
   const [activeTab, setActiveTab] = useState<EmployeeTab>("home");
   const [menuOpen, setMenuOpen] = useState(false);
@@ -100,13 +103,13 @@ export function EmployeeWorkspace({ preview, onExitPreview }: { preview?: boolea
   }, [refreshWorkspace]);
 
   useEffect(() => {
-    saveThemePreference(user.id, themePreference);
+    if(!preview)saveThemePreference(user.id, themePreference);
     const media = window.matchMedia("(prefers-color-scheme: dark)");
     const apply = () => setDarkMode(themePreference === "dark" || (themePreference === "system" && media.matches));
     apply();
     media.addEventListener("change", apply);
     return () => media.removeEventListener("change", apply);
-  }, [themePreference, user.id]);
+  }, [themePreference, user.id, preview]);
 
   useEffect(() => {
     const refresh = () => void refreshWorkspace();
@@ -143,6 +146,7 @@ export function EmployeeWorkspace({ preview, onExitPreview }: { preview?: boolea
   const content = initialLoading ? <div className="grid min-h-[420px] place-items-center"><p className="text-sm font-semibold text-slate-500">Loading your workspace...</p></div>
     : initialError ? <div className="rounded-lg border border-rose-200 bg-rose-50 p-5 text-rose-700"><p className="font-semibold">Employee workspace could not load</p><p className="mt-1 text-sm">{initialError}</p><button className="text-button mt-4" onClick={() => void refreshWorkspace({ initial: true, force: true })}>Try again</button></div>
       : data ? <>
+        {isEmployee && <WorkerTools preview={preview} home={activeTab==="home"} />}
         {activeTab === "home" && <><button type="button" className="primary-button mb-5 gap-2" onClick={() => setReimbursementOpen(true)}><Plus size={17} />Request reimbursement</button><EmployeeHome data={data} jobsToday={jobsToday} assignmentMap={assignmentMap} customerMap={customerMap} onJob={setSelectedJob} /></>}
         {activeTab === "schedule" && <EmployeeSchedule jobs={assignedJobs} customerMap={customerMap} onJob={setSelectedJob} />}
         {activeTab === "map" && <Suspense fallback={<div className="grid min-h-80 place-items-center rounded-lg border border-slate-200 bg-white text-sm font-medium text-slate-500 dark:border-slate-800 dark:bg-slate-900">Loading map...</div>}><BusinessMap employeeView customers={data.customers} jobs={assignedJobs} solicitations={[]} onSaveJobCoordinates={async () => undefined} onCreateSolicitation={async () => undefined} onUpdateSolicitation={async () => undefined} onDeleteSolicitation={async () => undefined} /></Suspense>}
@@ -157,15 +161,15 @@ export function EmployeeWorkspace({ preview, onExitPreview }: { preview?: boolea
 
   return <div className={darkMode ? "dark" : ""}><div className="flex min-h-screen bg-slate-100 text-slate-700 dark:bg-slate-950 dark:text-slate-200">
     <aside className="hidden w-64 shrink-0 border-r border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900 lg:block">
-      <div className="mb-6 rounded-lg bg-ink p-4 text-white"><p className="text-sm text-cyan-100">The</p><h1 className="text-xl font-bold">Powerwashing Pros</h1><p className="mt-2 text-xs text-slate-300">Employee field workspace</p></div>
+      <div className="mb-6 rounded-lg bg-ink p-4 text-white"><p className="text-sm text-cyan-100">The</p><h1 className="text-xl font-bold">Powerwashing Pros</h1><p className="mt-2 text-xs text-slate-300">{isContractor?"Contractor":"Team"} field workspace</p></div>
       <EmployeeNav active={activeTab} onChoose={setActiveTab} />
     </aside>
     <main className="min-w-0 flex-1 overflow-x-hidden">
-      {preview && <div className="employee-preview-banner flex items-center justify-between gap-3 bg-amber-100 px-4 py-2 text-sm font-semibold text-amber-900"><span>Practice preview - changes are not saved</span><button className="shrink-0 rounded-md border border-amber-300 bg-white px-3 py-1" onClick={onExitPreview}>Return to owner</button></div>}
-      <header className={`${preview ? "" : "app-header "}border-b border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900`}><div className="flex items-center justify-between gap-3"><div className="flex min-w-0 items-center gap-3"><button className="icon-button lg:hidden" onClick={() => setMenuOpen(true)} aria-label="Open navigation"><Menu size={18} /></button><div className="min-w-0"><p className="text-xs font-semibold uppercase text-lagoon">Employee workspace</p><h1 className="truncate text-2xl font-bold text-ink dark:text-white">{tabs.find((tab) => tab.id === activeTab)?.label}</h1><p className="truncate text-xs text-slate-500">{employee?.name ?? user.name}</p></div></div><div className="flex items-center gap-2">{refreshing && <span className="inline-flex items-center gap-1.5 rounded-lg bg-slate-100 px-2 py-2 text-[11px] font-semibold text-slate-500 dark:bg-slate-800 dark:text-slate-300"><RefreshCw className="animate-spin" size={13} />Updating...</span>}<EmployeeNotifications preview={preview} data={data} statements={statements} assignmentMap={assignmentMap} /><ProfileMenu theme={themePreference} onTheme={setThemePreference} employee={employee} preview={preview} /></div></div></header>
+      {preview && <div className="employee-preview-banner flex items-center justify-between gap-3 bg-amber-100 px-4 py-2 text-sm font-semibold text-amber-900"><span>{isContractor?"Contractor":"Employee"} preview - changes are not saved</span><button className="shrink-0 rounded-md border border-amber-300 bg-white px-3 py-1" onClick={onExitPreview}>Return to owner</button></div>}
+      <header className={`${preview ? "" : "app-header "}border-b border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900`}><div className="flex items-center justify-between gap-3"><div className="flex min-w-0 items-center gap-3"><button className="icon-button lg:hidden" onClick={() => setMenuOpen(true)} aria-label="Open navigation"><Menu size={18} /></button><div className="min-w-0"><p className="text-xs font-semibold uppercase text-lagoon">{isContractor?"Contractor":"Employee"} workspace</p><h1 className="truncate text-2xl font-bold text-ink dark:text-white">{tabs.find((tab) => tab.id === activeTab)?.label}</h1><p className="truncate text-xs text-slate-500">{employee?.name ?? user.name}</p></div></div><div className="flex items-center gap-2">{refreshing && <span className="inline-flex items-center gap-1.5 rounded-lg bg-slate-100 px-2 py-2 text-[11px] font-semibold text-slate-500 dark:bg-slate-800 dark:text-slate-300"><RefreshCw className="animate-spin" size={13} />Updating...</span>}<EmployeeNotifications preview={preview} data={data} statements={statements} assignmentMap={assignmentMap} /><ProfileMenu theme={themePreference} onTheme={setThemePreference} employee={employee} previewRole={isContractor?"contractor":"employee"} preview={preview} /></div></div></header>
       <div className="p-4 sm:p-6">{refreshError && data && <div className="mb-4 flex flex-col gap-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200 sm:flex-row sm:items-center sm:justify-between"><span>Couldn’t update: {refreshError} Your existing information is still shown.</span><button className="shrink-0 font-semibold underline" disabled={refreshing} onClick={() => void refreshWorkspace({ force: true })}>{refreshing ? "Retrying..." : "Try again"}</button></div>}{content}</div>
     </main>
-    {menuOpen && <div className="fixed inset-0 z-[70] lg:hidden"><button className="absolute inset-0 bg-ink/45" onClick={() => setMenuOpen(false)} aria-label="Close navigation" /><aside className="absolute bottom-0 left-0 top-0 w-[min(82vw,320px)] bg-white p-4 shadow-soft dark:bg-slate-900"><div className="mb-5 flex items-center justify-between"><strong className="text-ink dark:text-white">Employee menu</strong><button className="icon-button" onClick={() => setMenuOpen(false)}><X size={17} /></button></div><EmployeeNav active={activeTab} onChoose={(tab) => { setActiveTab(tab); setMenuOpen(false); }} /></aside></div>}
+    {menuOpen && <div className="fixed inset-0 z-[70] lg:hidden"><button className="absolute inset-0 bg-ink/45" onClick={() => setMenuOpen(false)} aria-label="Close navigation" /><aside className="absolute bottom-0 left-0 top-0 w-[min(82vw,320px)] bg-white p-4 shadow-soft dark:bg-slate-900"><div className="mb-5 flex items-center justify-between"><strong className="text-ink dark:text-white">{isContractor?"Contractor":"Employee"} menu</strong><button className="icon-button" onClick={() => setMenuOpen(false)}><X size={17} /></button></div><EmployeeNav active={activeTab} onChoose={(tab) => { setActiveTab(tab); setMenuOpen(false); }} /></aside></div>}
     {selectedJob && <EmployeeJobModal job={selectedJob} customer={customerMap.get(selectedJob.customerId)} assigned={assignmentMap.has(selectedJob.id)} onClose={() => setSelectedJob(null)} onSave={updateJob} onEarnings={() => { setSelectedJob(null); setEarningsJob(selectedJob); }} />}
 {reimbursementModal}    {earningsJob && <EarningsModal submitEarnings={preview ? previewEarnings : undefined} job={earningsJob} employeeId={preview ? employee?.id : undefined} assignment={assignmentMap.get(earningsJob.id)} contracts={(data?.contracts ?? []).filter((contract) => contract.jobId === earningsJob.id && contract.status !== "rejected")} existing={data?.earnings.find((item) => item.jobId === earningsJob.id)} onOpenContracts={() => { setEarningsJob(null); setActiveTab("contracts"); }} onClose={() => setEarningsJob(null)} onSaved={(saved) => { setData((current) => current ? { ...current, jobs: current.jobs.map((job) => job.id === earningsJob.id ? { ...job, status: "completed", paymentStatus: "paid", amountPaid: job.price } : job), earnings: current.earnings.some((item) => item.id === saved.id) ? current.earnings.map((item) => item.id === saved.id ? saved : item) : [saved, ...current.earnings] } : current); setEarningsJob(null); }} />}
   </div></div>;

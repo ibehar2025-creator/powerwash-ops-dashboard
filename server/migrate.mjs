@@ -1,3 +1,4 @@
+import {ensureWorkforce} from "./workforce.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import process from "node:process";
@@ -22,6 +23,7 @@ try {
   const schema = fs.readFileSync(schemaPath, "utf8");
   await pool.query(schema);
   await pool.query(fs.readFileSync(path.join(process.cwd(), "server", "sales-schema.sql"), "utf8"));
+  await ensureWorkforce(pool);
   console.log("Database schema is ready.");
 } finally {
   await pool.end();

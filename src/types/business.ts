@@ -58,6 +58,7 @@ export interface Solicitation {
 export type SubmissionStatus = "draft" | "pending" | "approved" | "rejected" | "paid";
 
 export interface EmployeeProfile {
+  workerType?: "employee"|"contractor"|null;
   id: string;
   name: string;
   email: string;

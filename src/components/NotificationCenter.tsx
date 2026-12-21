@@ -23,7 +23,7 @@ import type { ContractSubmission, Customer, EarningSubmission, Job, Lead, Servic
 import type { ReimbursementRequest } from "../types/business";
 
 type NotificationTone = "urgent" | "today" | "upcoming";
-type NotificationKind = "lead" | "job" | "plan" | "contract" | "upsell" | "sync" | "issue" | "sales";
+type NotificationKind = "lead" | "job" | "plan" | "contract" | "upsell" | "sync" | "issue" | "sales" | "wage";
 
 type NotificationItem = {
   id: string;
@@ -92,7 +92,7 @@ export function NotificationCenter({
   onContracts,
   earnings = [],
   reimbursements = [],
-  onTeam,
+  onTeam, onWorkforce,
 }: {
   customers: Customer[];
   leads: Lead[];
@@ -109,12 +109,14 @@ export function NotificationCenter({
   onContracts?: () => void;
   earnings?: EarningSubmission[];
   reimbursements?: ReimbursementRequest[];
+  onWorkforce?: () => void;
   onTeam?: () => void;
 }) {
   const { user } = useAuth();
   const [open, setOpen] = useState(false);
   const [readNotificationKeys, setReadNotificationKeys] = useState<Set<string>>(new Set());
   const [readStateLoaded, setReadStateLoaded] = useState(false);
+  const [wages,setWages] = useState<Pick<NotificationItem,"id"|"title"|"detail">[]>([]);
   const [managerIssues, setManagerIssues] = useState<ManagerIssue[]>([]);
   const [sales, setSales] = useState<OwnerSales>();
   const customerNames = useMemo(() => new Map(customers.map((customer) => [customer.id, customer.name])), [customers]);
@@ -140,9 +142,12 @@ export function NotificationCenter({
     }).catch(() => {
       // Other business notifications remain available if reports cannot be loaded.
     });
+    const loadWages = () => salesRequest<typeof wages>("/api/workforce/alerts").then(items=>{if(active&&Array.isArray(items))setWages(items)}).catch(()=>undefined);
+    void loadWages();
+    const wageTimer=window.setInterval(loadWages,300000);
     void refreshIssues();
     const interval = window.setInterval(() => void refreshIssues(), 60_000);
-    return () => { active = false; window.clearInterval(interval); };
+    return () => { active = false; window.clearInterval(interval); window.clearInterval(wageTimer); };
   }, [user.id]);
 
   useEffect(() => {
@@ -154,7 +159,7 @@ export function NotificationCenter({
   }, [user.id]);
 
   const notifications = useMemo(() => {
-    const items: NotificationItem[] = [];
+    const items: NotificationItem[] = wages.map(w=>({...w,tone:"urgent",kind:"wage"}));
     sales?.notifications.forEach(event => items.push({ id: `sales-${event.id}`, tone: "upcoming", title: event.title, detail: event.detail, kind: "sales" }));
     sales?.commissions.filter(c => c.status === "pending").forEach(c => items.push({ id: `sales-review-${c.id}`, tone: "urgent", title: `Sales commission: ${c.salesmanName}`, detail: `${c.customerName} - $${c.amount.toFixed(2)} awaiting approval`, kind: "sales" }));
     const tomorrow = addDays(currentDate, 1);
@@ -310,7 +315,7 @@ export function NotificationCenter({
 
     const rank = { urgent: 0, today: 1, upcoming: 2 };
     return items.sort((a, b) => rank[a.tone] - rank[b.tone] || a.detail.localeCompare(b.detail));
-  }, [contracts, customerNames, currentDate, earnings, jobs, leads, managerIssues, plans, syncStatus, sales, reimbursements]);
+  }, [contracts, customerNames, currentDate, earnings, jobs, leads, managerIssues, wages, plans, syncStatus, sales, reimbursements]);
 
   const attentionCount = readStateLoaded
     ? notifications.filter((item) => !readNotificationKeys.has(notificationSeenKey(item))).length
@@ -349,6 +354,7 @@ export function NotificationCenter({
     if (item.kind === "contract") onContracts?.();
     if (item.kind === "upsell") onTeam?.();
     if (item.kind === "sales") onTeam?.();
+    if (item.kind === "wage") onWorkforce?.();
     if (item.kind === "sync") onSync();
   }
 
