@@ -156,6 +156,26 @@ export function AuthGate({ children }: { children: ReactNode }) {
     setAccessCode("");
   }
 
+  useEffect(() => {
+    if (!user || user.role === "owner") return;
+    let active = true;
+    function resume() {
+      if (document.hidden) return;
+      void authRequest<{ user: AuthUser | null }>("/api/auth/session").then(({ user: current }) => {
+        if (!active) return;
+        if (!current || current.id !== user?.id || current.role !== user.role) window.location.reload();
+        else if (current.workerType !== user.workerType) setUser(current);
+      }).catch(() => undefined);
+    }
+    document.addEventListener("visibilitychange", resume);
+    window.addEventListener("pageshow", resume);
+    return () => {
+      active = false;
+      document.removeEventListener("visibilitychange", resume);
+      window.removeEventListener("pageshow", resume);
+    };
+  }, [user]);
+
   async function updateProfile(profile: Pick<AuthUser, "name" | "phone" | "pictureUrl">) {
     const result = await authRequest<{ user: AuthUser }>("/api/auth/profile", { method: "PATCH", body: JSON.stringify(profile) });
     setUser(result.user);

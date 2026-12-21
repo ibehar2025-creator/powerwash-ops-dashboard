@@ -23,7 +23,7 @@ import type { ContractSubmission, Customer, EarningSubmission, Job, Lead, Servic
 import type { ReimbursementRequest } from "../types/business";
 
 type NotificationTone = "urgent" | "today" | "upcoming";
-type NotificationKind = "lead" | "job" | "plan" | "contract" | "upsell" | "sync" | "issue" | "sales" | "wage";
+type NotificationKind = "lead" | "job" | "plan" | "contract" | "upsell" | "sync" | "issue" | "sales" | "wage" | "signature";
 
 type NotificationItem = {
   id: string;
@@ -116,6 +116,16 @@ export function NotificationCenter({
   const [open, setOpen] = useState(false);
   const [readNotificationKeys, setReadNotificationKeys] = useState<Set<string>>(new Set());
   const [readStateLoaded, setReadStateLoaded] = useState(false);
+  const [signatures,setSignatures] = useState<Pick<NotificationItem,"id"|"title"|"detail">[]>([]);
+  useEffect(()=>{
+    let active=true;
+    const refresh=()=>{if(!document.hidden)void salesRequest<typeof signatures>("/api/workforce/signatures").then(items=>{if(active&&Array.isArray(items))setSignatures(items)}).catch(()=>undefined)};
+    refresh();
+    const timer=window.setInterval(refresh,30000);
+    window.addEventListener("focus",refresh);
+    document.addEventListener("visibilitychange",refresh);
+    return ()=>{active=false;window.clearInterval(timer);window.removeEventListener("focus",refresh);document.removeEventListener("visibilitychange",refresh)};
+  },[user.id,open]);
   const [wages,setWages] = useState<Pick<NotificationItem,"id"|"title"|"detail">[]>([]);
   const [managerIssues, setManagerIssues] = useState<ManagerIssue[]>([]);
   const [sales, setSales] = useState<OwnerSales>();
@@ -160,6 +170,7 @@ export function NotificationCenter({
 
   const notifications = useMemo(() => {
     const items: NotificationItem[] = wages.map(w=>({...w,tone:"urgent",kind:"wage"}));
+    signatures.forEach(s=>items.push({...s,tone:"today",kind:"signature"}));
     sales?.notifications.forEach(event => items.push({ id: `sales-${event.id}`, tone: "upcoming", title: event.title, detail: event.detail, kind: "sales" }));
     sales?.commissions.filter(c => c.status === "pending").forEach(c => items.push({ id: `sales-review-${c.id}`, tone: "urgent", title: `Sales commission: ${c.salesmanName}`, detail: `${c.customerName} - $${c.amount.toFixed(2)} awaiting approval`, kind: "sales" }));
     const tomorrow = addDays(currentDate, 1);
@@ -315,7 +326,7 @@ export function NotificationCenter({
 
     const rank = { urgent: 0, today: 1, upcoming: 2 };
     return items.sort((a, b) => rank[a.tone] - rank[b.tone] || a.detail.localeCompare(b.detail));
-  }, [contracts, customerNames, currentDate, earnings, jobs, leads, managerIssues, wages, plans, syncStatus, sales, reimbursements]);
+  }, [contracts, customerNames, currentDate, earnings, jobs, leads, managerIssues, wages, signatures, plans, syncStatus, sales, reimbursements]);
 
   const attentionCount = readStateLoaded
     ? notifications.filter((item) => !readNotificationKeys.has(notificationSeenKey(item))).length
@@ -354,7 +365,7 @@ export function NotificationCenter({
     if (item.kind === "contract") onContracts?.();
     if (item.kind === "upsell") onTeam?.();
     if (item.kind === "sales") onTeam?.();
-    if (item.kind === "wage") onWorkforce?.();
+    if (item.kind === "wage" || item.kind === "signature") onWorkforce?.();
     if (item.kind === "sync") onSync();
   }
 

@@ -251,14 +251,20 @@ function Reader({
   );
 }
 
+import type { SigningInbox } from "../lib/useSigningInbox";
 export function WorkerTools({
+  inbox,
+  onExitPreview,
   preview = false,
   home,
 }: {
   preview?: boolean;
+  onExitPreview?: () => void;
+  inbox: SigningInbox;
   home: boolean;
 }) {
   const { signOut } = useAuth();
+  const { setOpen: setInboxOpen } = inbox;
   const [mine, set] = useState<Mine>();
   const [view, open] = useState<DocumentKey | "portal" | "hours">();
   const [day, choose] = useState("");
@@ -283,15 +289,54 @@ export function WorkerTools({
           }
         });
     }
+    function resume() {
+      if (!document.hidden) {
+        setInboxOpen(false);
+        load();
+      }
+    }
+    if (!preview) document.addEventListener("visibilitychange", resume);
     load();
     const timer = preview ? undefined : window.setInterval(load, 300000);
     if (!preview) window.addEventListener("focus", load);
     return () => {
       active = false;
       window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", resume);
       window.removeEventListener("focus", load);
     };
-  }, [preview, refresh]);
+  }, [preview, refresh, setInboxOpen]);
+  const { setPending, select, request } = inbox;
+  useEffect(() => {
+    setPending(
+      (mine?.docs ?? [])
+        .filter(
+          (d) =>
+            !mine?.signatures.some(
+              (s) => s.doc === d.doc && s.version === d.version,
+            ),
+        )
+        .map(({ doc, title, version }) => ({ doc, title, version })),
+    );
+    return () => setPending([]);
+  }, [mine, setPending]);
+  useEffect(() => {
+    if (!request || !mine) return;
+    const d = mine.docs.find((item) => item.doc === request);
+    select(undefined);
+    if (!d) return;
+    fail("");
+    if (
+      preview ||
+      mine.signatures.some((s) => s.doc === d.doc && s.version === d.version)
+    ) {
+      open(request);
+      return;
+    }
+    salesRequest(api + "open", "POST", { doc: request, version: d.version })
+      .then(() => open(request))
+      .catch((e) => fail(e.message));
+  }, [mine, preview, request, select]);
   if (!mine)
     return error ? (
       <div role="alert">
@@ -346,7 +391,7 @@ export function WorkerTools({
       wait(false);
     }
   }
-  const required = !preview && pending.length > 0;
+  const required = pending.length > 0;
   const close = () => {
     open(required ? "portal" : undefined);
     fail("");
@@ -384,7 +429,7 @@ export function WorkerTools({
             : ""}
         </button>
       )}
-      {(view || required) && (
+      {!inbox.open && (view || required) && (
         <Sheet
           key={view ?? "portal"}
           required={required && view !== "hours"}
@@ -397,15 +442,26 @@ export function WorkerTools({
         >
           {required && view !== "hours" && (
             <div className="notice">
-              Please sign both current documents.{" "}
+              {pending.length === 2
+                ? "Please sign both current documents."
+                : "Please sign the remaining document."}{" "}
+              <button
+                className="text-button"
+                onClick={() => {
+                  open("portal");
+                  inbox.setOpen(true);
+                }}
+              >
+                View notifications
+              </button>{" "}
               <button className="text-button" onClick={() => open("hours")}>
                 Report time
               </button>{" "}
               <button
                 className="text-button ml-3"
-                onClick={() => void signOut()}
+                onClick={() => (preview ? onExitPreview?.() : void signOut())}
               >
-                Sign out
+                {preview ? "Exit preview" : "Sign out"}
               </button>
             </div>
           )}
@@ -417,20 +473,7 @@ export function WorkerTools({
                   key={key}
                   className="block w-full rounded-lg border p-4 text-left"
                   disabled={!d}
-                  onClick={async () => {
-                    if (!d) return;
-                    fail("");
-                    try {
-                      if (!preview && !signed(d))
-                        await salesRequest(api + "open", "POST", {
-                          doc: key,
-                          version: d.version,
-                        });
-                      open(key);
-                    } catch (e) {
-                      fail((e as Error).message);
-                    }
-                  }}
+                  onClick={() => inbox.select(key)}
                 >
                   <strong>
                     {key === "protocol"

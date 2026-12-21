@@ -50,6 +50,13 @@ try {
       const response = {
         "/api/auth/session": { user },
         "/api/owner/operations": operations,
+        "/api/workforce/signatures": [
+          {
+            id: "signature-one-protocol-1",
+            title: "Sample employee signed Employee Protocol",
+            detail: "Version 1 · 9:00 CT",
+          },
+        ],
         "/api/workforce/preview": mine,
         "/api/workforce/mine": mine,
         "/api/employee/bootstrap": {
@@ -83,12 +90,27 @@ try {
       page.getByRole("button", { name, exact: typeof name === "string" });
     try {
       await page.goto("http://127.0.0.1:" + server.address().port);
+      await button("Open notifications").click();
+      await page
+        .getByText("Sample employee signed Employee Protocol")
+        .waitFor();
+      await button("Close notifications").last().click();
       await button("Open profile menu").click();
       await button("Business settings").click();
       await button(/Employee Preview/i).click();
-      await button("Employee Portal").click();
+      await button("View notifications").click();
+      await page.getByText("Signature required · Employee Protocol").waitFor();
+      await button("Close notifications").click();
+      await button("View notifications").click();
+      assert.equal(await page.getByText(/Signature required ·/).count(), 2);
+      await button("Close notifications").click();
       for (const title of ["Employee Protocol", "Employee Policies"]) {
-        await button(new RegExp("^" + title)).click();
+        await button("View notifications").click();
+        assert.equal(
+          await page.getByText(/Signature required ·/).count(),
+          title === "Employee Protocol" ? 2 : 1,
+        );
+        await button(new RegExp("Signature required · " + title)).click();
         assert.equal(
           await page
             .locator("dialog")
@@ -103,6 +125,9 @@ try {
       }
       assert.equal(await page.getByText(/Acknowledged/).count(), 2);
       await button("Close").click();
+      await button("Notifications").click();
+      assert.equal(await page.getByText(/Signature required ·/).count(), 0);
+      await button("Close notifications").click();
       await button("Daily hours").click();
       await page.getByLabel("Total worked (hours)").fill("7.5");
       await button("Submit daily hours").click();

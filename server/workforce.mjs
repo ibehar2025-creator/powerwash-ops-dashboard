@@ -210,7 +210,23 @@ export function installWorkforce(app, pool, requireOwner, push) {
       "insert into handbook_signatures(person,name,doc,version,signature) values($1,$2,$3,$4,$5)",
       [u.id, u.name, b.doc, b.version, b.signature.trim()],
     );
-    return {};
+    return {
+      notification: {
+        title: "Employee signature received",
+        body: u.name + " signed " + doc.title + " v" + doc.version + ".",
+        tag: "signature-" + u.id + "-" + doc.doc + "-" + doc.version,
+      },
+    };
+  });
+  route("get", "/signatures", true, async (db) => {
+    const data = await rows(
+      db,
+      `select 'signature-'||s.person||'-'||s.doc||'-'||s.version as id,
+       left(s.name,150)||' signed '||h.title as title,
+       'Version '||s.version||' · '||to_char(s.signed at time zone 'America/Chicago','Mon DD, YYYY HH24:MI')||' CT' as detail
+       from handbook_signatures s join handbook h using(doc,version) order by s.signed desc`,
+    );
+    return { data };
   });
   route("get", "/alerts", true, async (db) => {
     const items = [];

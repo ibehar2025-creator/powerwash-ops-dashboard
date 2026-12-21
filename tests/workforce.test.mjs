@@ -159,6 +159,14 @@ test("PostgreSQL workforce lifecycle and authorization", async (t) => {
     "First version",
   );
   assert.equal((await call("owner", "admin")).signatures.length, 3);
+  assert.equal(push.length, 3);
+  assert.equal(new Set(push.map((n) => n.tag)).size, 3);
+  await call("employee", "signatures", null, 403);
+  const receipts = await call("owner", "signatures");
+  assert.equal(receipts.length, 3);
+  assert.match(receipts[0].title, /employee signed Employee Protocol/);
+  assert.ok(!JSON.stringify(receipts).includes("Sample Name"));
+  push.length = 0;
   await pg.exec("insert into customers(id,name) values('c','Sample')");
   await pg.query(
     "insert into jobs(id,date,customer_id,status,payment_status) values('j',$1,'c','completed','unpaid')",
