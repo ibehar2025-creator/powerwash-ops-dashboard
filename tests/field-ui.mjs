@@ -30,6 +30,7 @@ try {
   for (const viewport of [
     { width: 390, height: 844 },
     { width: 360, height: 800 },
+    { width: 320, height: 700 },
     { width: 1440, height: 1000 },
   ]) {
     const context = await browser.newContext({
@@ -163,7 +164,7 @@ try {
         id: "c" + i,
         name: ["Alex Rivera", "Blair Williams", "Casey Brown"][i],
         address,
-        phone: "555-010-5555",
+        phone: viewport.width <= 360 ? "" : "555-010-5555",
       });
     }
     let role = "employee",
@@ -257,6 +258,55 @@ try {
     await btn(/Canceled today/).waitFor();
     await btn(/Assigned job today.*Alex Rivera/).click();
     await capture("detail");
+    const details = page.getByRole("dialog", { name: "Job details" });
+    assert.deepEqual(await details.locator("dt").allTextContents(), [
+      "Name",
+      "Phone",
+      "Date",
+      "Time",
+      "Service",
+      "Price",
+    ]);
+    assert.equal(await page.getByText("Phone unavailable").count(), 0);
+    assert.equal(
+      await details.locator('a[href^="tel:"]').count(),
+      w <= 360 ? 0 : 1,
+    );
+    if (w <= 360) {
+      assert.equal(
+        await details.getByText("No phone number", { exact: true }).count(),
+        1,
+      );
+    } else {
+      const call = details.getByRole("link", {
+        name: "Call homeowner at 555-010-5555",
+      });
+      assert.equal(await call.getAttribute("href"), "tel:555-010-5555");
+      const phoneBox = details
+        .getByText("Phone", { exact: true })
+        .locator("..");
+      assert.ok(
+        await phoneBox.evaluate((box) => {
+          const rect = box.getBoundingClientRect();
+          return [rect.left + 5, rect.right - 5].every(
+            (x) =>
+              document
+                .elementFromPoint(x, rect.top + rect.height / 2)
+                ?.closest("a") === box.querySelector("a"),
+          );
+        }),
+      );
+    }
+    const directions = await details
+      .getByRole("link", { name: "Directions" })
+      .boundingBox();
+    const earnings = await details
+      .getByRole("button", { name: "Earnings & tip" })
+      .boundingBox();
+    assert.equal(directions.y, earnings.y);
+    assert.ok(directions.x + directions.width <= earnings.x);
+    assert.ok(await details.evaluate((d) => d.scrollWidth <= d.clientWidth));
+
     await page.getByLabel("Operational notes").fill("NEW FIELD NOTE");
     await page
       .getByLabel("Status", { exact: true })
