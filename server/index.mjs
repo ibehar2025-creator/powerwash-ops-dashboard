@@ -1306,6 +1306,19 @@ app.delete("/api/auth/account", requireDatabase, requireAuth, async (req, res, n
 
 app.use("/api", requireAuth);
 
+// Only the owner's practice workspace reads this isolated copy. No write routes.
+app.get("/api/owner/preview-handbook", requireOwner, requireDatabase, async (_req, res) => {
+  res.set("Cache-Control", "private, no-store");
+  try {
+    const { rows: docs } = await pool.query("select doc, title, version, body from owner_preview.handbook order by doc");
+    if (docs.length !== 2) throw new Error("Incomplete preview");
+    const today = new Intl.DateTimeFormat("sv-SE", { timeZone: "America/Chicago" }).format(new Date());
+    res.json({docs, today, entries: [], signatures: []});
+  } catch {
+    res.status(503).json({error: "The preview documents are unavailable. Please try again."});
+  }
+});
+
 app.post("/api/issues", requireDatabase, async (req, res, next) => {
   try {
     const message = typeof req.body?.message === "string" ? req.body.message.trim() : "";
