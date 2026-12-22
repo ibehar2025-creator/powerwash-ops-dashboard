@@ -1,3 +1,4 @@
+import {paymentState} from "../server/complete-job.mjs";
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -58,15 +59,15 @@ test('worker approval uses the latest job price and rejects replay of an approve
   for(const status of ['pending','approved']){
     const queries=[];const sheet=[];let released=false;
     const row={id:'earning',job_id:'job',employee_id:'worker',status,job_status:'completed',original_job_price:300,upsell_amount:100,applied_upsell_amount:0,tip_amount:50};
-    const client={query:async(sql)=>{queries.push(sql);return {rows:sql.includes('select job_id')?[{job_id:'job'}]:sql.includes('select price')?[{price:450}]:sql.includes('select earnings')?[row]:[]};},release(){released=true;}};
+    const client={query:async(sql)=>{queries.push(sql);return {rows:sql.includes('select job_id')?[{job_id:'job'}]:sql.includes('select price')?[{price:450,amount_paid:100}]:sql.includes('select earnings')?[row]:[]};},release(){released=true;}};
     const handler=registeredHandler('app.post("/api/owner/earnings/:id/review"','function servicePlanFromContractFrequency(',{
       requireDatabase(){},requireOwner(){},pool:{connect:async()=>client},earningSelect:'select earnings',priceAfterUpsell:(price,applied,upsell)=>Number(price)-Number(applied)+Number(upsell),
-      runSheetAction:async(action,body)=>sheet.push({action,body}),audit:async()=>{},sendPushToUsers:async()=>{},toEarning:r=>r,console,
+      enqueueJob:async(db,body)=>{assert.equal(db,client);sheet.push({body})},drainJobs(){},paymentState,audit:async()=>{},sendPushToUsers:async()=>{},toEarning:r=>r,console,
     });
     const res=response();await handler({body:{decision:'approved'},params:{id:'earning'},authUser:{id:'owner'}},res,error=>{throw error;});
     assert.equal(released,true);
     if(status==='approved'){assert.equal(res.code,409);assert.equal(sheet.length,0);}
-    else {assert.equal(sheet[0].body.price,550);assert.ok(queries.indexOf('select id from jobs where id=$1 for update')<queries.findIndex(sql=>sql.includes('for update of es')));}
+    else {assert.equal(sheet[0].body.price,550);assert.equal(sheet[0].body.amountPaid,100);assert.equal(sheet[0].body.paymentStatus,"partially paid");assert.ok(queries.indexOf('select id from jobs where id=$1 for update')<queries.findIndex(sql=>sql.includes('for update of es')));}
   }
 });
 
@@ -103,6 +104,6 @@ test('a spreadsheet snapshot cannot overwrite a job edited while it was being fe
   const context=vm.createContext({Date,refreshServiceCommissionRates:async()=>{}});
   vm.runInContext(source.slice(source.indexOf('async function upsertJobs('),source.indexOf('async function upsertInvoices(')),context);
   const stamp=new Date('2026-10-03T12:00:00Z');let called=false;
-  await context.upsertJobs({query:async(sql,params)=>{called=true;assert.match(sql,/where jobs.updated_at <= \$2::timestamptz/);assert.match(sql,/clock_timestamp\(\)/);assert.equal(params[1],stamp);return {rows:[]};}},[{id:'job',customerId:'customer',date:'2026-10-04',status:'scheduled',price:450}],stamp);
+  await context.upsertJobs({query:async(sql,params)=>{called=true;assert.match(sql,/where jobs.sheet_patch is null and jobs.updated_at <= \$2::timestamptz/);assert.match(sql,/clock_timestamp\(\)/);assert.equal(params[1],stamp);return {rows:[]};}},[{id:'job',customerId:'customer',date:'2026-10-04',status:'scheduled',price:450}],stamp);
   assert.equal(called,true);
 });

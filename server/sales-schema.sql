@@ -108,7 +108,8 @@ begin
   return new;
 end $$;
 drop trigger if exists sales_job_changed on jobs;
-create trigger sales_job_changed after update on jobs for each row execute function sales_job_changed();
+-- Delivery leases and retry counters never change pay or assignment rates.
+create trigger sales_job_changed after update of status,price,date,time,address,service_type,employee_instructions on jobs for each row execute function sales_job_changed();
 create or replace function sales_upsell_changed() returns trigger
 language plpgsql set search_path = public as $$
 begin perform refresh_sales_credit(new.job_id); return new; end $$;

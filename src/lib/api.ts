@@ -224,6 +224,7 @@ export function saveEmployeeJobPatch(jobId: string, patch: Pick<Partial<Job>, "s
 }
 
 export function submitEmployeeEarnings(input: {
+  notes?:string;
   jobId: string;
   gasCost?: number;
   reimbursementItems?: ReimbursementItem[];
@@ -333,3 +334,5 @@ export function recordPayrollPayment(runId: string, input: { employeeId: string;
 export function loadEmployeePayroll(employeeId?: string) {
   return request<{ statements: PayrollRun[] }>(`/api/employee/payroll${employeeId ? `?employeeId=${encodeURIComponent(employeeId)}` : ""}`);
 }
+
+export function pendingJobIds(){return request<string[]>("/api/jobs/sync-pending")}

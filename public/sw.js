@@ -51,6 +51,7 @@ self.addEventListener("fetch", (event) => {
 self.addEventListener("push", (event) => {
   let data = {};
   try { data = event.data?.json() ?? {}; } catch { data = { body: event.data?.text() ?? "" }; }
+  event.waitUntil(self.clients.matchAll({type:"window"}).then(windows=>windows.forEach(client=>client.postMessage({type:"refresh"}))));
   event.waitUntil(self.registration.showNotification(data.title || "The Powerwashing Pros", {
     body: data.body || "You have a new update.",
     icon: "/pwa-icon-192.png",

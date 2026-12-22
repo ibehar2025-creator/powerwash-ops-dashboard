@@ -680,3 +680,51 @@ select {
 
 .notification-permission-prompt::backdrop { background: #0008; }
 .dark .notification-permission-prompt { border-color: #334155; }
+
+.field-dialog {
+  margin: auto;
+  width: min(38rem, calc(100% - 24px));
+  max-height: calc(100dvh - 32px - 2 * max(env(safe-area-inset-top), env(safe-area-inset-bottom)));
+  padding: 20px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  overscroll-behavior: contain;
+}
+.field-dialog::backdrop { background: rgb(2 6 23 / .66); }
+body:has(dialog[open]) { overflow: hidden; }
+.field-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.field-actions button { flex: 1 1 auto; }
+.field-shell.dark .text-slate-500, .dark .jobs-panel .text-slate-500 { color: #b6c6da; }
+.field-shell.dark .text-lagoon { color: #67e8f9; }
+.field-shell .text-xs { font-size: 14px; line-height: 1.4; }
+.field-shell button:disabled { opacity: .6; cursor: not-allowed; }
+.jobs-panel { container-type: inline-size; }
+.jobs-sheet-table { min-width: 0; font-size: 14px; }
+.jobs-sheet-table th:nth-child(2) {width: 14%}
+.jobs-sheet-table th:nth-child(3) {width: 17%}
+.jobs-sheet-table th:nth-child(4) {width: 12%}
+.jobs-sheet-table th:nth-child(5) {width: 11%}
+.jobs-sheet-table th:nth-child(6) {width: 14%}
+.jobs-sheet-table th:nth-child(7) {width: 12%}
+.jobs-sheet-table th:nth-child(8) {width: auto}
+.jobs-sheet-table .edit-column {position:sticky;right:0;width:60px;padding:6px;background:white}
+.dark .jobs-sheet-table .edit-column {background:#0f172a}
+.dark .jobs-sheet-table thead th {color:#cbd5e1}
+@container (max-width: 990px) {
+ .jobs-panel > .overflow-x-auto {display:none}
+ .jobs-panel .jobs-sheet-mobile {display:block}
+}
+@media(max-width: 1023px), (pointer: coarse) {
+ .icon-button, .primary-button, .text-button, .segmented button, .nav-item { min-height:44px; min-width:44px; }
+ .field-shell header .text-xs {font-size:12px;}
+ .field-shell header [class*="animate-spin"] {display:none}
+ .field-shell .app-header {padding-inline:12px}
+ .field-shell .app-header > div > div {gap:6px}
+ .field-dialog {padding:16px}
+ input[type=checkbox] {min-width:20px;min-height:20px}
+}
+@media(max-width: 380px) {
+ .field-actions button {width:100%}
+}
+
+.stop-links a {flex-grow:1}

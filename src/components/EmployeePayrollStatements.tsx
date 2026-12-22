@@ -1,5 +1,5 @@
 import { BadgeDollarSign, Printer } from "lucide-react";
-import { currency } from "../lib/calculations";
+import { payoutCurrency as currency } from "../lib/calculations";
 import type { PayrollRun } from "../types/business";
 
 export function EmployeePayrollStatements({ statements }: { statements: PayrollRun[] }) {

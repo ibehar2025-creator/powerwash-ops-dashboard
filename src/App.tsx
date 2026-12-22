@@ -1,6 +1,7 @@
+import {useJobSync} from "./lib/useJobSync"
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ElementType, FormEvent, ReactNode } from "react";
-import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+
 import {
   BadgeDollarSign,
   BarChart3,
@@ -27,8 +28,7 @@ import { loadThemePreference, saveThemePreference, themeIsDark } from "./lib/the
 import { JobsSpreadsheet } from "./components/JobsSpreadsheet";
 import { ProfileMenu } from "./components/ProfileMenu";
 import { NotificationCenter } from "./components/NotificationCenter";
-import { EmployeeWorkspace } from "./components/EmployeeWorkspace";
-import { SalesmanWorkspace } from "./components/SalesmanWorkspace";
+import { JobBadge } from "./components/JobStatus";
 import { RecurringWorkspace } from "./components/RecurringWorkspace";
 import { OwnerOpeningButton, OwnerOpeningEditor } from "./components/SalesOpenings";
 import { CalendarCreateActions, CalendarNavigation } from "./components/CalendarNavigation";
@@ -78,7 +78,8 @@ const leadStatuses: LeadStatus[] = ["new", "contacted", "quoted", "scheduled", "
 const jobStatuses: Job["status"][] = ["scheduled", "in progress", "completed", "canceled", "past due"];
 const calendarEventTypes: CalendarEventType[] = ["meeting", "soliciting", "estimate", "reminder", "other"];
 const upcomingJobsSheetUrl = "https://docs.google.com/spreadsheets/d/19LNiR-1HTfT8wwdAZtGnqXlCJh6y-HbxeuqZuo95p2Q/edit";
-const calendarSkeletonDurationMs = 1_500;
+
+const RevenueChart=lazy(()=>import("./components/RevenueChart"));
 const BusinessMap = lazy(() => import("./components/BusinessMap").then((module) => ({ default: module.BusinessMap })));
 const Analytics = lazy(() => import("./components/Analytics").then((module) => ({ default: module.Analytics })));
 
@@ -130,6 +131,7 @@ function normalizePlans(plans: ServicePlan[]): ServicePlan[] {
 }
 
 function Badge({ status }: { status: string }) {
+  if(jobStatuses.includes(status as Job["status"]))return <JobBadge status={status as Job["status"]}/>;
   const tone: Record<string, string> = {
     paid: "bg-emerald-100 text-emerald-800 dark:bg-emerald-500/15 dark:text-emerald-200",
     completed: "bg-emerald-100 text-emerald-800 dark:bg-emerald-500/15 dark:text-emerald-200",
@@ -187,18 +189,7 @@ function DataTable({ children }: { children: ReactNode }) {
   return <div className="overflow-x-auto rounded-lg border border-slate-200 dark:border-slate-800">{children}</div>;
 }
 
-export default function App() {
-  const { user } = useAuth();
-  const [preview, setPreview] = useState<"employee" | "contractor" | "salesman" | null>(null);
-  if (user.role === "employee") return <EmployeeWorkspace />;
-  if (user.role === "salesman") return <SalesmanWorkspace />;
-  if (preview === "contractor") return <EmployeeWorkspace preview contractor onExitPreview={() => setPreview(null)} />;
-  if (preview === "employee") return <EmployeeWorkspace preview onExitPreview={() => setPreview(null)} />;
-  if (preview === "salesman") return <SalesmanWorkspace preview onExitPreview={() => setPreview(null)} />;
-  return <OwnerDashboard onPreviewContractor={() => setPreview("contractor")} onPreviewEmployee={() => setPreview("employee")} onPreviewSalesman={() => setPreview("salesman")} />;
-}
-
-function OwnerDashboard({ onPreviewContractor, onPreviewEmployee, onPreviewSalesman }: { onPreviewContractor: () => void; onPreviewEmployee: () => void; onPreviewSalesman: () => void }) {
+export default function OwnerDashboard({ onPreviewContractor, onPreviewEmployee, onPreviewSalesman }: { onPreviewContractor: () => void; onPreviewEmployee: () => void; onPreviewSalesman: () => void }) {
   const { user } = useAuth();
   const [activeTab, setActiveTab] = useState<TabId>("dashboard");
   const [teamPaySection, setTeamPaySection] = useState<TeamPaySection>("people");
@@ -224,32 +215,36 @@ function OwnerDashboard({ onPreviewContractor, onPreviewEmployee, onPreviewSales
   const [createKind, setCreateKind] = useState<CreateKind | null>(null);
   const [themePreference, setThemePreference] = useState(() => loadThemePreference(user.id));
   const [darkMode, setDarkMode] = useState(() => themeIsDark(loadThemePreference(user.id)));
-  const [syncStatus, setSyncStatus] = useState("Loading saved dashboard records...");
+  const [syncStatus, setSyncStatus] = useState("");
   const [syncing, setSyncing] = useState(false);
-  const [showCalendarSkeleton, setShowCalendarSkeleton] = useState(false);
-  const calendarSkeletonShown = useRef(false);
-  const calendarSkeletonTimer = useRef<number | null>(null);
+  const [loaded,setLoaded]=useState(false)
+  const [assignmentStatus,setAssignmentStatus]=useState("Loading crew…")
+  const [lastSync,setLastSync]=useState("")
+  const version=useRef(0)
+  const [notice,setNotice]=useState("")
+  useEffect(()=>{if(!notice)return;const timer=setTimeout(()=>setNotice(""),3500);return ()=>clearTimeout(timer)},[notice])
+  const clearSynced=useCallback((ids:Set<string>)=>setJobs(rows=>rows.map(j=>ids.has(j.id)?{...j,syncPending:false}:j)),[])
+  const pending=useJobSync(jobs,clearSynced)
   const [currentDate, setCurrentDate] = useState(() => isoToday());
   const metrics = businessMetrics(jobs, invoices, leads, savedExpenses, [], currentDate);
   const activeLabel = useMemo(() => tabs.find((tab) => tab.id === activeTab)?.label ?? "Dashboard", [activeTab]);
 
   const refreshOwnerOperations = useCallback(async () => {
-    const result = await loadOwnerOperations();
-    if (result) setOwnerOperations(result);
+    try{const result = await loadOwnerOperations();
+    if (!result)throw new Error()
+    setOwnerOperations(result);setAssignmentStatus("Unassigned")
+    }catch{setAssignmentStatus("Crew unavailable")}
   }, []);
 
   const syncSheets = useCallback(async () => {
-    const minimumManualSkeleton = new Promise<void>((resolve) => window.setTimeout(resolve, calendarSkeletonDurationMs));
+    const start=version.current
     setSyncing(true);
-    setSyncStatus("Syncing Google Sheets...");
-    if (calendarSkeletonTimer.current !== null) {
-      window.clearTimeout(calendarSkeletonTimer.current);
-      calendarSkeletonTimer.current = null;
-    }
-    setShowCalendarSkeleton(true);
     try {
       const payload = await syncSheetsToDatabase() as SyncPayload | null;
-      if (!payload) throw new Error("Live sync is not configured on this deployment.");
+      if (!payload) throw new Error("Sheets unavailable. Showing saved records.");
+      if(start!==version.current||!payload.jobs)return
+      version.current++
+      setLoaded(true)
       if (payload.customers) setCustomers(mergeRecurringCustomers(payload.customers, payload.servicePlans ?? []));
       if (payload.jobs) setJobs(payload.jobs.map((job) => ({ ...job, crewIds: [] })));
       if (payload.leads) setLeads(payload.leads);
@@ -259,13 +254,13 @@ function OwnerDashboard({ onPreviewContractor, onPreviewEmployee, onPreviewSales
       if (payload.reviews) setReviews(payload.reviews);
       if (payload.solicitations) setSolicitations(payload.solicitations);
       if (payload.calendarEvents) setCalendarEvents(payload.calendarEvents);
-      setSyncStatus(`Synced from Google Sheets at ${new Date().toLocaleTimeString()}.`);
+      setLastSync(new Date().toLocaleTimeString());setSyncStatus("");
     } catch (error) {
       setSyncStatus(error instanceof Error ? error.message : "Google Sheets sync failed.");
     } finally {
-      await minimumManualSkeleton;
+
       setSyncing(false);
-      setShowCalendarSkeleton(false);
+
     }
   }, []);
 
@@ -297,7 +292,7 @@ function OwnerDashboard({ onPreviewContractor, onPreviewEmployee, onPreviewSales
     let ignore = false;
     void loadDatabaseSnapshot()
       .then((payload) => {
-        if (ignore || !payload) return;
+        if(ignore||version.current)return; if(!payload)throw Error("Database unavailable");setLoaded(true)
         if (payload.customers) setCustomers(mergeRecurringCustomers(payload.customers, payload.servicePlans ?? []));
         if (payload.jobs) setJobs(payload.jobs.map((job) => ({ ...job, crewIds: [] })));
         if (payload.leads) setLeads(payload.leads);
@@ -307,7 +302,7 @@ function OwnerDashboard({ onPreviewContractor, onPreviewEmployee, onPreviewSales
         if (payload.reviews) setReviews(payload.reviews);
         if (payload.solicitations) setSolicitations(payload.solicitations);
         if (payload.calendarEvents) setCalendarEvents(payload.calendarEvents);
-        setSyncStatus("Loaded saved database records.");
+
       })
       .catch((error) => {
         setSyncStatus(error instanceof Error ? error.message : "Database load failed.");
@@ -317,15 +312,11 @@ function OwnerDashboard({ onPreviewContractor, onPreviewEmployee, onPreviewSales
     };
   }, []);
 
-  useEffect(() => () => {
-    if (calendarSkeletonTimer.current !== null) window.clearTimeout(calendarSkeletonTimer.current);
-  }, []);
-
   async function updateLead(leadId: string, patch: Partial<Lead>) {
     const saved = await saveLeadPatch(leadId, patch);
     if (!saved) throw new Error("Lead save service is unavailable.");
     setLeads((current) => current.map((lead) => lead.id === leadId ? saved : lead));
-    setSyncStatus("Lead changes saved to the database.");
+    version.current++;setNotice("Lead changes saved to the database.");
     return saved;
   }
 
@@ -333,7 +324,7 @@ function OwnerDashboard({ onPreviewContractor, onPreviewEmployee, onPreviewSales
     const saved = await createLead(draft);
     if (!saved) throw new Error("Lead creation service is unavailable.");
     setLeads((current) => [saved, ...current]);
-    setSyncStatus("New lead saved to the database and Google Sheets.");
+    version.current++;setNotice("New lead saved to the database and Google Sheets.");
   }
 
   async function removeLead(leadId: string) {
@@ -348,14 +339,14 @@ function OwnerDashboard({ onPreviewContractor, onPreviewEmployee, onPreviewSales
         : item));
     }
     setSelectedLead(null);
-    setSyncStatus("Lead removed from the website and Google Sheets.");
+    version.current++;setNotice("Lead removed from the website and Google Sheets.");
   }
 
   async function addCustomer(draft: Omit<Customer, "id" | "insights" | "subscribedPlanId" | "websiteEditedFields">) {
     const saved = await createCustomer(draft);
     if (!saved) throw new Error("Customer creation service is unavailable.");
     setCustomers((current) => [...current, saved].sort((a, b) => a.name.localeCompare(b.name)));
-    setSyncStatus("New customer saved to the database.");
+    version.current++;setNotice("New customer saved to the database.");
     return saved;
   }
 
@@ -364,14 +355,14 @@ function OwnerDashboard({ onPreviewContractor, onPreviewEmployee, onPreviewSales
     if (!saved) throw new Error("Customer save service is unavailable.");
     setCustomers((current) => current.map((customer) => customer.id === customerId ? saved : customer));
     setSelectedCustomer((current) => current?.id === customerId ? saved : current);
-    setSyncStatus("Customer changes saved to the database.");
+    version.current++;setNotice("Customer changes saved to the database.");
   }
 
   async function updateJob(jobId: string, patch: Partial<Job>) {
     const saved = await saveJobPatch(jobId, patch);
     if (!saved) throw new Error("Job save service is unavailable.");
     setJobs((current) => current.map((job) => job.id === jobId ? { ...saved, crewIds: saved.crewIds ?? [] } : job));
-    setSyncStatus("Job changes saved to the website and Google Sheets.");
+    version.current++;
     return saved;
   }
 
@@ -380,7 +371,7 @@ function OwnerDashboard({ onPreviewContractor, onPreviewEmployee, onPreviewSales
     if (!saved) throw new Error("Job creation service is unavailable.");
     setJobs((current) => [...current, { ...saved.job, crewIds: saved.job.crewIds ?? [] }].sort((a, b) => a.date.localeCompare(b.date) || a.time.localeCompare(b.time)));
     if (saved.servicePlan) setPlans((current) => normalizePlans([...current.filter((plan) => plan.id !== saved.servicePlan?.id), saved.servicePlan!]));
-    setSyncStatus(saved.servicePlan ? "Recurring job saved to Google Sheets and the database." : "New job saved to Google Sheets and the database.");
+    version.current++;setNotice(saved.servicePlan ? "Recurring job saved to Google Sheets and the database." : "New job saved to Google Sheets and the database.");
   }
 
   async function removeJob(jobId: string) {
@@ -388,14 +379,14 @@ function OwnerDashboard({ onPreviewContractor, onPreviewEmployee, onPreviewSales
     if (!removed?.deleted) throw new Error("Job removal service is unavailable.");
     setJobs((current) => current.filter((job) => job.id !== jobId));
     setSelectedJob(null);
-    setSyncStatus("Job removed from the website and Google Sheets.");
+    version.current++;setNotice("Job removed from the website and Google Sheets.");
   }
 
   async function addCalendarEvent(draft: Omit<CalendarEvent, "id">) {
     const saved = await createCalendarEvent(draft);
     if (!saved) throw new Error("Calendar event service is unavailable.");
     setCalendarEvents((current) => [...current, saved].sort((a, b) => a.date.localeCompare(b.date) || a.startTime.localeCompare(b.startTime)));
-    setSyncStatus("Calendar event saved.");
+    version.current++;setNotice("Calendar event saved.");
     return saved;
   }
 
@@ -403,7 +394,7 @@ function OwnerDashboard({ onPreviewContractor, onPreviewEmployee, onPreviewSales
     const saved = await saveCalendarEventPatch(eventId, patch);
     if (!saved) throw new Error("Calendar event save service is unavailable.");
     setCalendarEvents((current) => current.map((event) => event.id === eventId ? saved : event));
-    setSyncStatus("Calendar event updated.");
+    version.current++;setNotice("Calendar event updated.");
     return saved;
   }
 
@@ -411,7 +402,7 @@ function OwnerDashboard({ onPreviewContractor, onPreviewEmployee, onPreviewSales
     const removed = await deleteCalendarEvent(eventId);
     if (!removed?.deleted) throw new Error("Calendar event removal service is unavailable.");
     setCalendarEvents((current) => current.filter((event) => event.id !== eventId));
-    setSyncStatus("Calendar event removed.");
+    version.current++;setNotice("Calendar event removed.");
   }
 
   const updateMapLead = useCallback((solicitation: Solicitation, savedLead?: Lead | null) => {
@@ -441,7 +432,7 @@ function OwnerDashboard({ onPreviewContractor, onPreviewEmployee, onPreviewSales
     const saved = await saveServicePlanPatch(planId, patch);
     if (!saved) throw new Error("Service plan save service is unavailable.");
     setPlans((current) => normalizePlans(current.map((plan) => plan.id === planId ? saved : plan)));
-    setSyncStatus("Service plan changes saved.");
+    version.current++;setNotice("Service plan changes saved.");
     return saved;
   }
 
@@ -492,11 +483,7 @@ function OwnerDashboard({ onPreviewContractor, onPreviewEmployee, onPreviewSales
   function chooseTab(tabId: TabId) {
     if (tabId === "payroll") { setTeamPaySection("payments"); tabId = "team"; }
     if (tabId === "contracts") { setRecurringSection("review"); setSelectedContractId(""); tabId = "plans"; }
-    if (tabId === "calendar" && !calendarSkeletonShown.current) {
-      calendarSkeletonShown.current = true;
-      setShowCalendarSkeleton(true);
-      calendarSkeletonTimer.current = window.setTimeout(() => setShowCalendarSkeleton(false), calendarSkeletonDurationMs);
-    }
+    if(tabId==="calendar")void refreshOwnerOperations();
     if (tabId !== "map") setMapJobFocus(null);
     setActiveTab(tabId);
     setMobileMenuOpen(false);
@@ -506,7 +493,7 @@ function OwnerDashboard({ onPreviewContractor, onPreviewEmployee, onPreviewSales
     const saved = await createServicePlan(draft);
     if (!saved) throw new Error("Service plan creation service is unavailable.");
     setPlans((current) => normalizePlans([...current, saved]));
-    setSyncStatus("Service plan saved to Google Sheets and the database.");
+    version.current++;setNotice("Service plan saved to Google Sheets and the database.");
     return saved;
   }
 
@@ -532,7 +519,7 @@ function OwnerDashboard({ onPreviewContractor, onPreviewEmployee, onPreviewSales
               </div>
               <div className="owner-header-actions flex shrink-0 items-center gap-1 sm:gap-2"><span className="hidden rounded-lg bg-mist px-3 py-2 text-sm font-semibold text-lagoon dark:bg-cyan-500/15 dark:text-cyan-200 xl:inline-flex">{currency.format(metrics.dailyRevenue)} job value today</span><NotificationCenter customers={customers} leads={leads} jobs={jobs} plans={plans} contracts={ownerOperations.contracts} earnings={ownerOperations.earnings} reimbursements={ownerOperations.reimbursements} currentDate={currentDate} syncStatus={syncStatus} syncing={syncing} onLead={setSelectedLead} onJob={setSelectedJob} onPlans={() => { setRecurringSection("plans"); setSelectedContractId(""); chooseTab("plans"); }} onContracts={() => chooseTab("contracts")} onWorkforce={() => { setTeamPaySection("people"); chooseTab("team"); }} onTeam={() => { setTeamPaySection("review"); chooseTab("team"); }} onSync={() => void syncSheets()} /><button className="icon-button shrink-0" title={syncing ? "Syncing sheets" : "Sync sheets"} aria-label={syncing ? "Syncing sheets" : "Sync sheets"} disabled={syncing} onClick={() => void syncSheets()}><RefreshCw size={18} className={syncing ? "animate-spin" : ""} /></button><ProfileMenu onPreviewContractor={onPreviewContractor} onPreviewEmployee={onPreviewEmployee} onPreviewSalesman={onPreviewSalesman} compact theme={themePreference} onTheme={setThemePreference} onOwnerNavigate={chooseTab} /></div>
             </div>
-            <p className="mt-2 break-words text-xs text-slate-500 dark:text-slate-400">{syncStatus}</p>
+            <p className="mt-2 break-words text-xs text-slate-500 dark:text-slate-400">{pending?"Job saved · Sheet sync pending":syncing?"Syncing Google Sheets…":syncStatus|| (lastSync?"Sheets synced at "+lastSync:loaded?"Showing saved records":"Loading records…")}</p>{notice&&<div role="status" className="fixed bottom-6 left-1/2 z-[100] -translate-x-1/2 rounded-xl bg-ink px-5 py-3 text-white shadow-lg">{notice}</div>}
           </header>
           {activeTab === "jobs" && <GlobalSearch customers={customers} jobs={jobs} onJob={setSelectedJob} onNew={setCreateKind} />}
           {mobileMenuOpen && (
@@ -552,7 +539,7 @@ function OwnerDashboard({ onPreviewContractor, onPreviewEmployee, onPreviewSales
             {activeTab === "customers" && <Customers customers={customers} jobs={jobs} currentDate={currentDate} onCustomerClick={setSelectedCustomer} onJobClick={setSelectedJob} />}
             {activeTab === "leads" && <Leads leads={leads} currentDate={currentDate} onLeadClick={setSelectedLead} onAddLead={() => setCreateKind("lead")} />}
             {activeTab === "jobs" && <JobsSpreadsheet customers={customers} jobs={jobs} onAddJob={() => setCreateKind("job")} onEditJob={setSelectedJob} />}
-            {activeTab === "calendar" && <Calendar customers={customers} jobs={jobs} events={calendarEvents} currentDate={currentDate} loading={showCalendarSkeleton} onJobClick={setSelectedJob} onCreateEvent={addCalendarEvent} onUpdateEvent={updateCalendarEvent} onDeleteEvent={removeCalendarEvent} />}
+            {activeTab === "calendar" && <Calendar customers={customers} jobs={jobs} events={calendarEvents} currentDate={currentDate} loading={!loaded} crewStatus={assignmentStatus} assignments={ownerOperations.assignments} onJobClick={setSelectedJob} onCreateEvent={addCalendarEvent} onUpdateEvent={updateCalendarEvent} onDeleteEvent={removeCalendarEvent} />}
             {activeTab === "map" && <Suspense fallback={<TabLoader label="map" />}><BusinessMap customers={customers} jobs={jobs} solicitations={solicitations} jobFocusRequest={mapJobFocus} onSaveJobCoordinates={saveMapJobCoordinates} onCreateSolicitation={addSolicitation} onUpdateSolicitation={updateSolicitation} onDeleteSolicitation={removeSolicitation} /></Suspense>}
             {activeTab === "analytics" && <Suspense fallback={<TabLoader label="analytics" />}><Analytics customers={customers} jobs={jobs} leads={leads} invoices={invoices} plans={plans} expenses={savedExpenses} currentDate={currentDate} /></Suspense>}
             {activeTab === "plans" && <RecurringWorkspace operations={ownerOperations} plans={plans} section={recurringSection} onSection={section => { setRecurringSection(section); setSelectedContractId(""); }} selectedContractId={selectedContractId} onClearContract={() => setSelectedContractId("")} onOpenPlan={id => { setSelectedServicePlanId(id); setRecurringSection("plans"); }} onRefresh={async () => { await refreshOwnerOperations(); const snapshot = await loadDatabaseSnapshot(); if (snapshot?.servicePlans) setPlans(normalizePlans(snapshot.servicePlans)); if (snapshot?.customers) setCustomers(snapshot.customers); }}><Plans customers={customers} plans={plans} selectedId={selectedServicePlanId} onSelect={setSelectedServicePlanId} contractIds={ownerOperations.contracts.filter(contract => contract.status === "approved").map(contract => contract.id)} onViewAgreement={id => { setSelectedContractId(id); setRecurringSection("agreements"); }} onPlanCreate={addPlan} onPlanUpdate={updatePlan} /></RecurringWorkspace>}
@@ -593,10 +580,6 @@ function Dashboard({ jobs, leads, invoices, expenses, plans, reviews, currentDat
           <h2 className="mt-1 text-2xl font-bold text-ink dark:text-white">Performance snapshot</h2>
           <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">The numbers that matter most, in one place.</p>
         </div>
-        <div className="flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm font-medium text-emerald-800 dark:border-emerald-500/25 dark:bg-emerald-500/10 dark:text-emerald-200">
-          <CheckCircle2 size={16} />
-          Live spreadsheet data
-        </div>
       </div>
 
       <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-12">
@@ -611,7 +594,7 @@ function Dashboard({ jobs, leads, invoices, expenses, plans, reviews, currentDat
 
       <Section title="Total revenue growth" kicker="Cumulative booked revenue" action={<div className="segmented" aria-label="Revenue chart range">{(["ytd", "90d", "12m", "all"] as const).map((range) => <button key={range} type="button" onClick={() => setRevenueRange(range)} className={cx(revenueRange === range && "active")}>{range === "ytd" ? "YTD" : range === "all" ? "All time" : range === "12m" ? "12 months" : "90 days"}</button>)}</div>}>
         <div className="mb-3 flex flex-wrap items-baseline justify-between gap-3"><p className="text-2xl font-bold text-ink dark:text-white">{currency.format(visibleRevenue.at(-1)?.total ?? 0)}</p><p className="text-xs text-slate-500 dark:text-slate-400">Hover or tap a point for details · Canceled jobs excluded</p></div>
-        <div className="h-72 min-h-72 w-full" aria-label="Interactive total revenue growth chart"><ResponsiveContainer width="100%" height="100%"><AreaChart data={visibleRevenue} margin={{ top: 8, right: 12, left: 0, bottom: 0 }}><defs><linearGradient id="revenueGrowthFill" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#087f8c" stopOpacity={0.3} /><stop offset="100%" stopColor="#087f8c" stopOpacity={0.03} /></linearGradient></defs><CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#cbd5e1" opacity={0.5} /><XAxis dataKey="timestamp" type="number" scale="time" domain={["dataMin", "dataMax"]} tickCount={7} minTickGap={28} tickFormatter={(value) => new Date(Number(value)).toLocaleDateString("en-US", { month: "2-digit", day: "2-digit", timeZone: "UTC" })} tick={{ fill: "#64748b", fontSize: 11 }} axisLine={false} tickLine={false} /><YAxis width={48} tickFormatter={(value) => `$${Math.round(Number(value) / 1000)}k`} tick={{ fill: "#64748b", fontSize: 11 }} axisLine={false} tickLine={false} /><Tooltip formatter={(value) => [currency.format(Number(value)), "Total revenue"]} labelFormatter={(value) => new Date(Number(value)).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" })} contentStyle={{ borderRadius: 6, borderColor: "#cbd5e1", fontSize: 12 }} /><Area type="stepAfter" dataKey="total" stroke="#087f8c" strokeWidth={3} fill="url(#revenueGrowthFill)" dot={{ r: 3, fill: "#087f8c", stroke: "#ffffff", strokeWidth: 1 }} activeDot={{ r: 6, strokeWidth: 2 }} /></AreaChart></ResponsiveContainer></div>
+        <div className="h-72 min-h-72 w-full" aria-label="Interactive total revenue growth chart"><Suspense fallback={<p>Loading chart…</p>}><RevenueChart visibleRevenue={visibleRevenue}/></Suspense></div>
       </Section>
 
     </div>
@@ -687,7 +670,7 @@ function Leads({ leads, currentDate, onLeadClick, onAddLead }: { leads: Lead[]; 
   );
 }
 
-function Calendar({ customers, jobs, events, currentDate, loading, onJobClick, onCreateEvent, onUpdateEvent, onDeleteEvent }: { customers: Customer[]; jobs: Job[]; events: CalendarEvent[]; currentDate: string; loading: boolean; onJobClick: (job: Job) => void; onCreateEvent: (event: Omit<CalendarEvent, "id">) => Promise<CalendarEvent>; onUpdateEvent: (eventId: string, patch: Partial<CalendarEvent>) => Promise<CalendarEvent>; onDeleteEvent: (eventId: string) => Promise<void> }) {
+function Calendar({ assignments,crewStatus,customers, jobs, events, currentDate, loading, onJobClick, onCreateEvent, onUpdateEvent, onDeleteEvent }: { customers: Customer[]; jobs: Job[]; events: CalendarEvent[]; assignments:OwnerOperationsSnapshot["assignments"];crewStatus:string; currentDate: string; loading: boolean; onJobClick: (job: Job) => void; onCreateEvent: (event: Omit<CalendarEvent, "id">) => Promise<CalendarEvent>; onUpdateEvent: (eventId: string, patch: Partial<CalendarEvent>) => Promise<CalendarEvent>; onDeleteEvent: (eventId: string) => Promise<void> }) {
   const [mode, setMode] = useState<CalendarMode>("week");
   const [anchorIso, setAnchorIso] = useState(currentDate);
   const [selectedEvent, setSelectedEvent] = useState<CalendarEvent | null>(null);
@@ -736,7 +719,7 @@ function Calendar({ customers, jobs, events, currentDate, loading, onJobClick, o
   const openNew = (date: string) => setSelectedOpening({ id: "", date, startTime: "09:00", endTime: "11:00", status: "open" });
   const actions = <div className="calendar-owner-tools"><CalendarCreateActions onAddEvent={() => setSelectedEvent(newEvent())} onAddOpening={() => openNew(anchorIso >= openingToday ? anchorIso : openingToday)} />{navigation}</div>;
 
-  return <><Section title="Scheduling calendar" kicker="Jobs and business events" headerClassName="calendar-owner-header" action={actions}><div className="calendar-owner-summary mb-4 flex flex-wrap items-center justify-between gap-2"><p className="text-lg font-semibold text-ink dark:text-white">{rangeLabel}</p><p className="text-sm text-slate-500 dark:text-slate-400">{visibleJobCount} jobs · {visibleEventCount} events</p></div>{openingsError && <p role="status" className="mb-4 text-sm text-amber-700 dark:text-amber-300">Couldn’t load sales openings. <button type="button" className="underline" onClick={() => void refreshOpenings()}>Retry</button></p>}<div className={`calendar-grid ${mode}-mode`}>{days.map((day) => { const dayJobs = jobs.filter((job) => job.date === day.date); const dayEvents = events.filter((event) => event.date === day.date).sort((a, b) => a.startTime.localeCompare(b.startTime)); const dayOpenings = openings.filter(opening => opening.date === day.date); return <div key={day.date} className="calendar-day"><div className="mb-3 flex items-center justify-between"><p className="font-semibold text-ink dark:text-white">{day.label}</p><span className="text-xs text-slate-500 dark:text-slate-400">{day.date.slice(5)}</span></div>{dayJobs.length === 0 && dayEvents.length === 0 && dayOpenings.length === 0 && <p className="rounded-lg border border-dashed border-slate-300 p-3 text-sm text-slate-500 dark:border-slate-700">Nothing scheduled</p>}{dayJobs.map((job) => <button key={job.id} onClick={() => onJobClick(job)} className="calendar-job"><span className="text-xs font-semibold">{job.time}</span><span className="font-semibold">{findCustomer(customers, job.customerId).name}</span><span className="text-xs">{job.address}</span><span className="text-xs">Unassigned</span><Badge status={jobDisplayStatus(job, currentDate)} /></button>)}{dayEvents.map((event) => <button key={event.id} type="button" onClick={() => setSelectedEvent(event)} className="calendar-event"><span className="text-xs font-semibold">{event.startTime}{event.endTime ? ` - ${event.endTime}` : ""}</span><span className="font-semibold text-ink dark:text-white">{event.title}</span><span className="text-xs capitalize text-lagoon dark:text-cyan-300">{event.type}</span>{event.location && <span className="truncate text-xs">{event.location}</span>}</button>)}{dayOpenings.map(opening => <OwnerOpeningButton key={opening.id} opening={opening} onClick={() => setSelectedOpening(opening)} />)}{day.date >= openingToday && <button type="button" className="mt-2 flex min-h-9 w-full items-center justify-center gap-1 rounded-md border border-dashed border-emerald-300 px-1 py-1.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-50 dark:border-emerald-800 dark:text-emerald-200 dark:hover:bg-emerald-950/50" aria-label={`Add opening on ${day.date}`} onClick={() => openNew(day.date)}><Plus size={14} className="shrink-0" />Add opening</button>}</div>; })}</div></Section>{selectedEvent && <CalendarEventModal key={selectedEvent.id || "new-event"} event={selectedEvent} onCreate={onCreateEvent} onUpdate={onUpdateEvent} onDelete={onDeleteEvent} onClose={() => setSelectedEvent(null)} />}{selectedOpening && <OwnerOpeningEditor key={selectedOpening.id || selectedOpening.date} opening={selectedOpening} onClose={() => setSelectedOpening(null)} onSaved={refreshOpenings} />}</>;
+  return <><Section title="Scheduling calendar" kicker="Jobs and business events" headerClassName="calendar-owner-header" action={actions}><div className="calendar-owner-summary mb-4 flex flex-wrap items-center justify-between gap-2"><p className="text-lg font-semibold text-ink dark:text-white">{rangeLabel}</p><p className="text-sm text-slate-500 dark:text-slate-400">{visibleJobCount} jobs · {visibleEventCount} events</p></div>{openingsError && <p role="status" className="mb-4 text-sm text-amber-700 dark:text-amber-300">Couldn’t load sales openings. <button type="button" className="underline" onClick={() => void refreshOpenings()}>Retry</button></p>}<div className={`calendar-grid ${mode}-mode`}>{days.map((day) => { const dayJobs = jobs.filter((job) => job.date === day.date); const dayEvents = events.filter((event) => event.date === day.date).sort((a, b) => a.startTime.localeCompare(b.startTime)); const dayOpenings = openings.filter(opening => opening.date === day.date); return <div key={day.date} className="calendar-day"><div className="mb-3 flex items-center justify-between"><p className="font-semibold text-ink dark:text-white">{day.label}</p><span className="text-xs text-slate-500 dark:text-slate-400">{day.date.slice(5)}</span></div>{dayJobs.length === 0 && dayEvents.length === 0 && dayOpenings.length === 0 && <p className="rounded-lg border border-dashed border-slate-300 p-3 text-sm text-slate-500 dark:border-slate-700">Nothing scheduled</p>}{dayJobs.map((job) => <button key={job.id} onClick={() => onJobClick(job)} className="calendar-job"><span className="text-xs font-semibold">{job.time}</span><span className="font-semibold">{findCustomer(customers, job.customerId).name}</span><span className="text-xs">{job.address}</span><span className="text-xs">{crewStatus==="Unassigned"?assignments.find(a=>a.jobId===job.id)?.employeeName||crewStatus:crewStatus}</span><Badge status={jobDisplayStatus(job, currentDate)} /></button>)}{dayEvents.map((event) => <button key={event.id} type="button" onClick={() => setSelectedEvent(event)} className="calendar-event"><span className="text-xs font-semibold">{event.startTime}{event.endTime ? ` - ${event.endTime}` : ""}</span><span className="font-semibold text-ink dark:text-white">{event.title}</span><span className="text-xs capitalize text-lagoon dark:text-cyan-300">{event.type}</span>{event.location && <span className="truncate text-xs">{event.location}</span>}</button>)}{dayOpenings.map(opening => <OwnerOpeningButton key={opening.id} opening={opening} onClick={() => setSelectedOpening(opening)} />)}{day.date >= openingToday && <button type="button" className="mt-2 flex min-h-9 w-full items-center justify-center gap-1 rounded-md border border-dashed border-emerald-300 px-1 py-1.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-50 dark:border-emerald-800 dark:text-emerald-200 dark:hover:bg-emerald-950/50" aria-label={`Add opening on ${day.date}`} onClick={() => openNew(day.date)}><Plus size={14} className="shrink-0" />Add opening</button>}</div>; })}</div></Section>{selectedEvent && <CalendarEventModal key={selectedEvent.id || "new-event"} event={selectedEvent} onCreate={onCreateEvent} onUpdate={onUpdateEvent} onDelete={onDeleteEvent} onClose={() => setSelectedEvent(null)} />}{selectedOpening && <OwnerOpeningEditor key={selectedOpening.id || selectedOpening.date} opening={selectedOpening} onClose={() => setSelectedOpening(null)} onSaved={refreshOpenings} />}</>;
 }
 
 function CalendarEventModal({ event, onCreate, onUpdate, onDelete, onClose }: { event: CalendarEvent; onCreate: (event: Omit<CalendarEvent, "id">) => Promise<CalendarEvent>; onUpdate: (eventId: string, patch: Partial<CalendarEvent>) => Promise<CalendarEvent>; onDelete: (eventId: string) => Promise<void>; onClose: () => void }) {
@@ -894,6 +877,7 @@ function sourceSpreadsheetRowUrl(job: Job) {
 function JobModal({ customers, job, onSave, onSaveCustomer, onDelete, onFindOnMap, onClose }: { customers: Customer[]; job: Job; onSave: (jobId: string, patch: Partial<Job>) => Promise<Job>; onSaveCustomer: (customerId: string, patch: Partial<Customer>) => Promise<void>; onDelete: (jobId: string) => Promise<void>; onFindOnMap: (job: Job) => void; onClose: () => void }) {
   const importedMetadata = job.source === "spreadsheet-import" && !job.websiteEditedFields?.includes("notes") && job.notes.startsWith("Spreadsheet status:");
   const [draft, setDraft] = useState({ ...job, notes: importedMetadata ? "" : job.notes });
+  const [paidInput,setPaidInput]=useState(String(job.amountPaid??0))
   const [priceInput, setPriceInput] = useState(job.price === 0 ? "" : String(job.price));
   const [phoneInput, setPhoneInput] = useState(findCustomer(customers, job.customerId).phone ?? "");
   const [customerName, setCustomerName] = useState(findCustomer(customers, job.customerId).name);
@@ -922,6 +906,7 @@ function JobModal({ customers, job, onSave, onSaveCustomer, onDelete, onFindOnMa
     const parsedPrice = Number(priceInput);
     const submittedDraft = { ...draft, price: priceInput.trim() && Number.isFinite(parsedPrice) ? parsedPrice : 0 };
     const patch = Object.fromEntries(editableFields.filter((field) => submittedDraft[field] !== original[field]).map((field) => [field, submittedDraft[field]])) as Partial<Job>;
+    if(Number(paidInput)!==job.amountPaid)patch.amountPaid=Number(paidInput)
     const selectedCustomer = findCustomer(customers, draft.customerId);
     const phoneChanged = phoneInput.trim() !== (selectedCustomer.phone ?? "");
     try {
@@ -937,7 +922,7 @@ function JobModal({ customers, job, onSave, onSaveCustomer, onDelete, onFindOnMa
     }
   }
 
-  return <div className="fixed inset-0 z-50 grid place-items-center bg-ink/50 p-3 sm:p-4"><form onSubmit={submit} className="max-h-[94vh] w-full max-w-2xl overflow-auto rounded-lg bg-white p-5 shadow-soft dark:bg-slate-900"><div className="flex items-start justify-between gap-4"><div><p className="text-xs font-semibold uppercase tracking-wide text-lagoon dark:text-cyan-300">Edit job</p><h3 className="text-xl font-bold text-ink dark:text-white">{findCustomer(customers, draft.customerId).name}</h3><p className="mt-1 text-xs text-slate-500">Changes save to both the website and Upcoming Jobs spreadsheet.</p></div><button type="button" className="icon-button shrink-0" onClick={onClose} title="Close" aria-label="Close job editor"><X size={17} /></button></div><div className="settings-grid mt-5"><Field label="Customer"><select value={draft.customerId} onChange={(event) => { const customerId = event.target.value; const customer = findCustomer(customers, customerId); setDraft({ ...draft, customerId }); setCustomerName(customer.name); setPhoneInput(customer.phone ?? ""); }}>{customers.map((customer) => <option key={customer.id} value={customer.id}>{customer.name}</option>)}</select></Field><Field label="Customer name"><input required value={customerName} onChange={(event) => setCustomerName(event.target.value)} /><span className="text-xs font-normal text-slate-500">Changing this name updates the linked customer.</span></Field><Field label="Status"><select value={draft.status} onChange={(event) => setDraft({ ...draft, status: event.target.value as Job["status"] })}>{jobStatuses.map((status) => <option key={status} value={status}>{status}</option>)}</select></Field><Field label="Date"><input type="date" required value={draft.date} onChange={(event) => setDraft({ ...draft, date: event.target.value })} /></Field><Field label="Time"><input value={draft.time} required placeholder="09:00" onChange={(event) => setDraft({ ...draft, time: event.target.value })} /></Field><Field label="Price"><input type="number" min="0" step="0.01" value={priceInput} onChange={(event) => setPriceInput(event.target.value)} /></Field><Field label="Service"><input value={draft.serviceType} required onChange={(event) => setDraft({ ...draft, serviceType: event.target.value })} /></Field><Field label="Phone number"><input type="tel" autoComplete="tel" value={phoneInput} placeholder="Customer phone number" onChange={(event) => setPhoneInput(event.target.value)} /></Field><label className="sm:col-span-2 text-sm font-semibold text-slate-600 dark:text-slate-300">Address<input value={draft.address} required onChange={(event) => setDraft({ ...draft, address: event.target.value })} /></label><label className="sm:col-span-2 text-sm font-semibold text-slate-600 dark:text-slate-300">Instructions for employee<textarea value={draft.employeeInstructions ?? ""} onChange={(event) => setDraft({ ...draft, employeeInstructions: event.target.value })} placeholder="Gate code, water access, pets, surfaces to avoid, customer requests, or equipment needed" /></label><label className="sm:col-span-2 text-sm font-semibold text-slate-600 dark:text-slate-300">Internal job notes<textarea value={draft.notes} onChange={(event) => setDraft({ ...draft, notes: event.target.value })} /></label></div>{job.websiteEditedFields?.length ? <p className="mt-4 rounded-lg bg-mist px-3 py-2 text-xs font-medium text-lagoon dark:bg-cyan-500/15 dark:text-cyan-200">Website edits saved for: {job.websiteEditedFields.join(", ")}</p> : null}{confirmingDelete && <div className="mt-4 flex flex-col gap-3 rounded-lg border border-rose-200 bg-rose-50 p-3 text-sm text-rose-800 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-200 sm:flex-row sm:items-center sm:justify-between"><span>This permanently removes the job from the website and spreadsheet.</span><div className="flex gap-2"><button type="button" className="text-button" onClick={() => setConfirmingDelete(false)} disabled={deleting}>Keep job</button><button type="button" className="primary-button bg-rose-600 gap-2 hover:bg-rose-700" onClick={() => void remove()} disabled={deleting}><Trash2 size={15} />{deleting ? "Removing..." : "Yes, remove"}</button></div></div>}{error && <p className="mt-4 rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700 dark:bg-rose-500/10 dark:text-rose-200">{error}</p>}<div className="mt-5 flex flex-col-reverse gap-2 sm:flex-row sm:items-center sm:justify-between"><div className="flex flex-col gap-2 sm:flex-row">{job.source === "spreadsheet-import" && <a className="text-button gap-2" href={sourceSpreadsheetRowUrl(job)} target="_blank" rel="noreferrer"><ExternalLink size={15} />View original spreadsheet row</a>}<button type="button" className="text-button gap-2" onClick={() => onFindOnMap(job)} disabled={!job.address.trim()}><MapPinned size={15} />Find on map</button><button type="button" className="text-button gap-2 text-rose-600 hover:border-rose-300 hover:text-rose-700 dark:text-rose-300" onClick={() => setConfirmingDelete(true)} disabled={saving || deleting}><Trash2 size={15} />Remove job</button></div><div className="flex flex-col-reverse gap-2 sm:flex-row"><button type="button" className="text-button" onClick={onClose} disabled={saving || deleting}>Cancel</button><button type="submit" className="primary-button gap-2" disabled={saving || deleting}><Save size={16} />{saving ? "Saving..." : "Save changes"}</button></div></div></form></div>;
+  return <div className="fixed inset-0 z-50 grid place-items-center bg-ink/50 p-3 sm:p-4"><form onSubmit={submit} className="max-h-[94vh] w-full max-w-2xl overflow-auto rounded-lg bg-white p-5 shadow-soft dark:bg-slate-900"><div className="flex items-start justify-between gap-4"><div><p className="text-xs font-semibold uppercase tracking-wide text-lagoon dark:text-cyan-300">Edit job</p><h3 className="text-xl font-bold text-ink dark:text-white">{findCustomer(customers, draft.customerId).name}</h3><p className="mt-1 text-xs text-slate-500">Changes save to both the website and Upcoming Jobs spreadsheet.</p></div><button type="button" className="icon-button shrink-0" onClick={onClose} title="Close" aria-label="Close job editor"><X size={17} /></button></div><div className="settings-grid mt-5"><Field label="Customer"><select value={draft.customerId} onChange={(event) => { const customerId = event.target.value; const customer = findCustomer(customers, customerId); setDraft({ ...draft, customerId }); setCustomerName(customer.name); setPhoneInput(customer.phone ?? ""); }}>{customers.map((customer) => <option key={customer.id} value={customer.id}>{customer.name}</option>)}</select></Field><Field label="Customer name"><input required value={customerName} onChange={(event) => setCustomerName(event.target.value)} /><span className="text-xs font-normal text-slate-500">Changing this name updates the linked customer.</span></Field><Field label="Status"><select value={draft.status} onChange={(event) => setDraft({ ...draft, status: event.target.value as Job["status"] })}>{jobStatuses.map((status) => <option key={status} value={status}>{status}</option>)}</select></Field><Field label="Date"><input type="date" required value={draft.date} onChange={(event) => setDraft({ ...draft, date: event.target.value })} /></Field><Field label="Time"><input value={draft.time} required placeholder="09:00" onChange={(event) => setDraft({ ...draft, time: event.target.value })} /></Field><Field label="Amount collected ($)"><input type="number" min="0" required step="0.01" value={paidInput} onChange={e=>setPaidInput(e.target.value)}/><span className="text-sm">Balance {new Intl.NumberFormat("en-US",{style:"currency",currency:"USD"}).format(Number(priceInput)-Number(paidInput))}</span></Field><Field label="Price"><input type="number" min="0" step="0.01" value={priceInput} onChange={(event) => setPriceInput(event.target.value)} /></Field><Field label="Service"><input value={draft.serviceType} required onChange={(event) => setDraft({ ...draft, serviceType: event.target.value })} /></Field><Field label="Phone number"><input type="tel" autoComplete="tel" value={phoneInput} placeholder="Customer phone number" onChange={(event) => setPhoneInput(event.target.value)} /></Field><label className="sm:col-span-2 text-sm font-semibold text-slate-600 dark:text-slate-300">Address<input value={draft.address} required onChange={(event) => setDraft({ ...draft, address: event.target.value })} /></label><label className="sm:col-span-2 text-sm font-semibold text-slate-600 dark:text-slate-300">Instructions for employee<textarea value={draft.employeeInstructions ?? ""} onChange={(event) => setDraft({ ...draft, employeeInstructions: event.target.value })} placeholder="Gate code, water access, pets, surfaces to avoid, customer requests, or equipment needed" /></label><label className="sm:col-span-2 text-sm font-semibold text-slate-600 dark:text-slate-300">Internal job notes<textarea value={draft.notes} onChange={(event) => setDraft({ ...draft, notes: event.target.value })} /></label></div>{job.websiteEditedFields?.length ? <p className="mt-4 rounded-lg bg-mist px-3 py-2 text-xs font-medium text-lagoon dark:bg-cyan-500/15 dark:text-cyan-200">Website edits saved for: {job.websiteEditedFields.join(", ")}</p> : null}{confirmingDelete && <div className="mt-4 flex flex-col gap-3 rounded-lg border border-rose-200 bg-rose-50 p-3 text-sm text-rose-800 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-200 sm:flex-row sm:items-center sm:justify-between"><span>This permanently removes the job from the website and spreadsheet.</span><div className="flex gap-2"><button type="button" className="text-button" onClick={() => setConfirmingDelete(false)} disabled={deleting}>Keep job</button><button type="button" className="primary-button bg-rose-600 gap-2 hover:bg-rose-700" onClick={() => void remove()} disabled={deleting}><Trash2 size={15} />{deleting ? "Removing..." : "Yes, remove"}</button></div></div>}{error && <p className="mt-4 rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700 dark:bg-rose-500/10 dark:text-rose-200">{error}</p>}<div className="mt-5 flex flex-col-reverse gap-2 sm:flex-row sm:items-center sm:justify-between"><div className="flex flex-col gap-2 sm:flex-row">{job.source === "spreadsheet-import" && <a className="text-button gap-2" href={sourceSpreadsheetRowUrl(job)} target="_blank" rel="noreferrer"><ExternalLink size={15} />View original spreadsheet row</a>}<button type="button" className="text-button gap-2" onClick={() => onFindOnMap(job)} disabled={!job.address.trim()}><MapPinned size={15} />Find on map</button><button type="button" className="text-button gap-2 text-rose-600 hover:border-rose-300 hover:text-rose-700 dark:text-rose-300" onClick={() => setConfirmingDelete(true)} disabled={saving || deleting}><Trash2 size={15} />Remove job</button></div><div className="flex flex-col-reverse gap-2 sm:flex-row"><button type="button" className="text-button" onClick={onClose} disabled={saving || deleting}>Cancel</button><button type="submit" className="primary-button gap-2" disabled={saving || deleting}><Save size={16} />{saving ? "Saving..." : "Save changes"}</button></div></div></form></div>;
 }
 
 function LeadModal({ lead, onSave, onDelete, onClose }: { lead: Lead; onSave: (leadId: string, patch: Partial<Lead>) => Promise<Lead>; onDelete: (leadId: string) => Promise<void>; onClose: () => void }) {

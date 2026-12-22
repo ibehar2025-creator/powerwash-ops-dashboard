@@ -7,7 +7,7 @@ import process from "node:process";
 import { fileURLToPath } from "node:url";
 import pg from "pg";
 import webpush from "web-push";
-import { completeJobAfterEarnings } from "./complete-job.mjs";
+import { completeJobAfterEarnings, enqueueJob, sheetQueueSchema, flushJob, paymentState } from "./complete-job.mjs";
 import { commissionRateForService } from "./commission-rates.mjs";
 import { pruneMissingImportedJobs } from "./imported-job-retention.mjs";
 import { previousWeeklyPayPeriod } from "./payday.mjs";
@@ -100,12 +100,7 @@ async function ensureMapSchema() {
     set latitude = null, longitude = null
     where geocoded_address is null and (latitude is not null or longitude is not null);
 
-    update jobs
-    set amount_paid = case when status = 'completed' then price else 0 end,
-        payment_status = case when status = 'completed' then 'paid' else 'unpaid' end
-    where amount_paid is distinct from case when status = 'completed' then price else 0 end
-       or payment_status is distinct from case when status = 'completed' then 'paid' else 'unpaid' end;
-
+    ${sheetQueueSchema}
     create table if not exists solicitations (
       id uuid primary key default gen_random_uuid(),
       address text not null,
@@ -429,7 +424,7 @@ const toLead = (row) => ({
 });
 
 const toJob = (row) => {
-  const completed = row.status === "completed";
+
   return ({
   id: row.id,
   date: row.date?.toISOString?.().slice(0, 10) ?? row.date,
@@ -440,9 +435,10 @@ const toJob = (row) => {
   status: row.status,
   crewIds: row.crew_ids ?? [],
   price: Number(row.price),
-  amountPaid: completed ? Number(row.price) : 0,
+  amountPaid: Number(row.amount_paid),
+  syncPending: Boolean(row.sheet_patch),
   tipAmount: Number(row.tip_amount),
-  paymentStatus: completed ? "paid" : "unpaid",
+  paymentStatus: row.payment_status,
   paymentMethod: row.payment_method ?? undefined,
   notes: row.notes,
   employeeInstructions: row.employee_instructions ?? "",
@@ -935,7 +931,7 @@ async function upsertLeads(client, leads = []) {
 async function upsertJobs(client, jobs = [], snapshotStartedAt = new Date()) {
   if (jobs.length === 0) return;
   const rows = jobs.map((job) => {
-    const completed = job.status === "completed";
+
     return ({
     id: job.id,
     date: job.date,
@@ -946,9 +942,9 @@ async function upsertJobs(client, jobs = [], snapshotStartedAt = new Date()) {
     status: job.status ?? "scheduled",
     crew_ids: job.crewIds ?? [],
     price: job.price ?? 0,
-    amount_paid: completed ? (job.price ?? 0) : 0,
+    amount_paid: 0,
     tip_amount: job.tipAmount ?? 0,
-    payment_status: completed ? "paid" : "unpaid",
+    payment_status: "unpaid",
     payment_method: job.paymentMethod ?? null,
     notes: job.notes ?? "",
     before_photo: job.beforePhoto ?? null,
@@ -980,10 +976,9 @@ async function upsertJobs(client, jobs = [], snapshotStartedAt = new Date()) {
          status = excluded.status,
          crew_ids = excluded.crew_ids,
          price = excluded.price,
-         amount_paid = excluded.amount_paid,
          tip_amount = excluded.tip_amount,
-         payment_status = excluded.payment_status,
-         payment_method = excluded.payment_method,
+         payment_status = case when jobs.amount_paid>0 and jobs.amount_paid<excluded.price then 'partially paid'
+           when jobs.amount_paid>0 then 'paid' else jobs.payment_status end,
          notes = excluded.notes,
          before_photo = excluded.before_photo,
          after_photo = excluded.after_photo,
@@ -994,7 +989,7 @@ async function upsertJobs(client, jobs = [], snapshotStartedAt = new Date()) {
          website_overrides = '{}'::jsonb,
          retained_for_payroll = false,
          updated_at = clock_timestamp()
-       where jobs.updated_at <= $2::timestamptz`,
+       where jobs.sheet_patch is null and jobs.updated_at <= $2::timestamptz`,
       [JSON.stringify(rows), snapshotStartedAt],
     );
   await refreshServiceCommissionRates(client);
@@ -1443,6 +1438,14 @@ async function refreshSheetsIfStale() {
   await activeSheetSync;
 }
 
+let drainingJobs=false;
+async function drainJobs(){
+  if(drainingJobs||!pool||!syncUrl)return;
+  drainingJobs=true;
+  try {while(await flushJob(pool,runSheetAction)){ /* drain ready jobs */ }}
+  catch(error){ console.error("Sheet delivery deferred", error.message) }
+  finally{drainingJobs=false}
+}
 async function runSheetAction(action, row) {
   if (!syncUrl) throw new Error("SHEETS_SYNC_URL is not configured.");
   const response = await fetch(syncUrl, {
@@ -1565,8 +1568,8 @@ app.post("/api/jobs", requireDatabase, requireOwner, async (req, res, next) => {
       serviceType: serviceType.trim(),
       status,
       price,
-      amountPaid: status === "completed" ? Number(price) || 0 : 0,
-      paymentStatus: status === "completed" ? "paid" : "unpaid",
+      amountPaid: 0,
+      paymentStatus: "unpaid",
       notes,
     };
     if (recurrence) {
@@ -1586,7 +1589,7 @@ app.post("/api/jobs", requireDatabase, requireOwner, async (req, res, next) => {
     const result = await client.query(
       `insert into jobs (id, date, time, customer_id, address, service_type, status, price, amount_paid, payment_status, notes, employee_instructions, source, website_overrides)
        values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, 'manual', $13::jsonb) returning *`,
-      [jobId, date, time, customerId, address.trim(), serviceType.trim(), status, price, status === "completed" ? Number(price) || 0 : 0, status === "completed" ? "paid" : "unpaid", notes, String(employeeInstructions).trim(), JSON.stringify(overrides)],
+      [jobId, date, time, customerId, address.trim(), serviceType.trim(), status, price, 0, "unpaid", notes, String(employeeInstructions).trim(), JSON.stringify(overrides)],
     );
     let servicePlan;
     if (recurrence) {
@@ -1611,7 +1614,8 @@ app.delete("/api/jobs/:id", requireDatabase, requireOwner, async (req, res, next
   const client = await pool.connect();
   try {
     await client.query("begin");
-    const existing = await client.query("select id from jobs where id = $1 for update", [req.params.id]);
+    const existing = await client.query("select id,sheet_lease>now() as writing from jobs where id = $1 for update", [req.params.id]);
+    if(existing.rows[0]?.writing)return res.status(409).json({error:"This job is syncing. Retry deletion in a moment."});
     if (!existing.rows[0]) return res.status(404).json({ error: "Job not found." });
     const payroll = await client.query("select 1 from payroll_run_lines where job_id = $1 limit 1", [req.params.id]);
     if (payroll.rows[0]) return res.status(409).json({ error: "This job is linked to payroll and cannot be deleted. Keep it for your payment history." });
@@ -1697,7 +1701,7 @@ app.patch("/api/jobs/:id", requireDatabase, requireOwner, async (req, res, next)
   try {
     await client.query("begin");
     const { date, time, customerId, address, serviceType, status, tipAmount, price, paymentMethod, notes, employeeInstructions, latitude, longitude } = req.body;
-    const editableFields = ["date", "time", "customerId", "address", "serviceType", "status", "tipAmount", "price", "paymentMethod", "notes", "employeeInstructions"];
+    const editableFields = ["date", "time", "customerId", "address", "serviceType", "status", "tipAmount", "price", "paymentMethod", "notes", "employeeInstructions","amountPaid"];
     const overrides = Object.fromEntries(editableFields.filter((field) => Object.hasOwn(req.body, field)).map((field) => [field, true]));
     const existingResult = await client.query(
       `select jobs.*, customers.name as customer_name, customers.phone as customer_phone
@@ -1712,10 +1716,10 @@ app.patch("/api/jobs/:id", requireDatabase, requireOwner, async (req, res, next)
       return;
     }
 
-    const completed = (status ?? existing.status) === "completed";
     const effectivePrice = Number(price ?? existing.price);
-    const effectivePaymentStatus = completed ? "paid" : "unpaid";
-    const effectiveAmountPaid = completed ? effectivePrice : 0;
+    const effectiveAmountPaid = Number(req.body.amountPaid ?? existing.amount_paid);
+    if(Object.hasOwn(req.body,"amountPaid") && (typeof req.body.amountPaid!=="number" || effectiveAmountPaid>effectivePrice || effectiveAmountPaid<0 || !Number.isInteger(Number((effectiveAmountPaid*100).toFixed(6)))))return res.status(400).json({error:"Enter the amount collected up to the job price."});
+    const effectivePaymentStatus = overrides.amountPaid || overrides.price ? paymentState(effectivePrice,effectiveAmountPaid) : existing.payment_status;
 
     if (Object.keys(overrides).length > 0) {
       let customerName = existing.customer_name ?? "Customer";
@@ -1739,7 +1743,7 @@ app.patch("/api/jobs/:id", requireDatabase, requireOwner, async (req, res, next)
         if (Object.hasOwn(req.body, field)) sheetRow[field] = req.body[field];
       }
       Object.assign(sheetRow, { paymentStatus: effectivePaymentStatus, amountPaid: effectiveAmountPaid });
-      await runSheetAction("updateJob", sheetRow);
+      await enqueueJob(client, sheetRow);
     }
 
     const result = await client.query(
@@ -1772,6 +1776,7 @@ app.patch("/api/jobs/:id", requireDatabase, requireOwner, async (req, res, next)
     );
     if (Object.hasOwn(req.body, "serviceType")) await refreshServiceCommissionRates(client, { jobId: req.params.id });
     await client.query("commit");
+    void drainJobs();
     res.json(toJob(result.rows[0]));
   } catch (error) {
     await client.query("rollback").catch(() => undefined);
@@ -1997,8 +2002,8 @@ app.patch("/api/service-plans/:id", requireDatabase, requireOwner, async (req, r
   }
 });
 
-async function audit(actorId, action, entityType, entityId, details = {}) {
-  await pool.query(
+async function audit(actorId, action, entityType, entityId, details = {}, db=pool) {
+  await db.query(
     "insert into activity_log (actor_id, action, entity_type, entity_id, details) values ($1, $2, $3, $4, $5::jsonb)",
     [actorId, action, entityType, String(entityId), JSON.stringify(details)],
   );
@@ -2028,20 +2033,25 @@ const earningSelect = `
   join customers on customers.id = jobs.customer_id
   left join contract_submissions on contract_submissions.id = es.contract_submission_id`;
 
+app.get("/api/jobs/sync-pending", requireDatabase, allowEmployeeOrOwner, async(req,res,next)=>{
+  try{
+    const {rows}=await pool.query(`select id from jobs where sheet_patch is not null
+      and ($1::boolean or exists(select 1 from job_assignments ja where ja.job_id=jobs.id and ja.employee_id=$2))`,
+      [req.authUser.role==="owner",req.authUser.id])
+    res.json(rows.map(row=>row.id))
+  }catch(error){next(error)}
+})
+
 app.get("/api/employee/bootstrap", requireDatabase, allowEmployeeOrOwner, async (req, res, next) => {
   try {
-    try {
-      await refreshSheetsIfStale();
-    } catch (syncError) {
-      console.error("Employee automatic sheet sync failed:", syncError);
-    }
+    void refreshSheetsIfStale().catch(error=>console.warn("Background sheet refresh failed",error.message));
     const subject = await employeeSubject(req);
     const jobsResult = await pool.query(
       `select jobs.* from jobs
        join job_assignments on job_assignments.job_id = jobs.id
        where job_assignments.employee_id = $1
          and not jobs.retained_for_payroll
-         and jobs.date between current_date - 7 and current_date + 7
+         and jobs.date between (now() at time zone 'America/Chicago')::date - 7 and (now() at time zone 'America/Chicago')::date + 7
        order by jobs.date asc, jobs.time asc`,
       [subject.id],
     );
@@ -2054,7 +2064,7 @@ app.get("/api/employee/bootstrap", requireDatabase, allowEmployeeOrOwner, async 
         `select ja.*, ua.name as employee_name from job_assignments ja
          join user_accounts ua on ua.id = ja.employee_id
          join jobs on jobs.id = ja.job_id
-         where ja.employee_id = $1 and not jobs.retained_for_payroll and jobs.date between current_date - 7 and current_date + 7`,
+         where ja.employee_id = $1 and not jobs.retained_for_payroll and jobs.date between (now() at time zone 'America/Chicago')::date - 7 and (now() at time zone 'America/Chicago')::date + 7`,
         [subject.id],
       ),
       pool.query(`${earningSelect} where es.employee_id = $1 order by jobs.date desc`, [subject.id]),
@@ -2095,50 +2105,41 @@ app.get("/api/employee/bootstrap", requireDatabase, allowEmployeeOrOwner, async 
 });
 
 app.patch("/api/employee/jobs/:id", requireDatabase, allowEmployeeOrOwner, async (req, res, next) => {
+  const client=await pool.connect();
   try {
     const subject = await employeeSubject(req);
-    const scheduledJob = await pool.query(
-      "select 1 from jobs where id = $1 and date between current_date - 7 and current_date + 7",
-      [req.params.id],
-    );
-    if (!scheduledJob.rows[0]) return res.status(404).json({ error: "Job is outside the employee schedule window." });
-    const assignment = await pool.query(
-      `select 1 from job_assignments
-       join jobs on jobs.id = job_assignments.job_id
-       where job_assignments.job_id = $1 and job_assignments.employee_id = $2
-         and jobs.date between current_date - 7 and current_date + 7`,
-      [req.params.id, subject.id],
-    );
-    if (!assignment.rows[0] && req.authUser.role !== "owner") return res.status(403).json({ error: "This job is not assigned to you." });
+    await client.query("begin");
+    const assignment=await client.query(`select j.status,j.payment_status,j.amount_paid from jobs j join job_assignments ja on ja.job_id=j.id
+      where j.id=$1 and ja.employee_id=$2 and not j.retained_for_payroll
+      and j.date between (now() at time zone 'America/Chicago')::date-7 and (now() at time zone 'America/Chicago')::date+7 for update of j,ja`,[req.params.id,subject.id]);
+    if(!assignment.rows.length)return res.status(403).json({error:"This job is outside your current assignments. Refresh your schedule."});
+    if(assignment.rows[0].status==="canceled")return res.status(409).json({error:"This job was canceled. Ask dispatch to reschedule it."});
     const allowedStatuses = ["scheduled", "in progress", "completed", "canceled", "past due"];
     const status = Object.hasOwn(req.body, "status") ? req.body.status : undefined;
     const notes = Object.hasOwn(req.body, "notes") ? String(req.body.notes ?? "") : undefined;
     if (status !== undefined && !allowedStatuses.includes(status)) return res.status(400).json({ error: "Job status is invalid." });
     if (status === undefined && notes === undefined) return res.status(400).json({ error: "Status or notes are required." });
-    const jobPriceResult = status === "completed" ? await pool.query("select price from jobs where id = $1", [req.params.id]) : null;
-    const completedPrice = Number(jobPriceResult?.rows[0]?.price ?? 0);
     const sheetRow = { jobId: req.params.id };
-    if (status !== undefined) sheetRow.status = status;
+    if (status !== undefined) Object.assign(sheetRow,{status,paymentStatus:assignment.rows[0].payment_status,amountPaid:Number(assignment.rows[0].amount_paid)});
     if (notes !== undefined) sheetRow.notes = notes;
-    if (status === "completed") Object.assign(sheetRow, { paymentStatus: "paid", amountPaid: completedPrice });
-    await runSheetAction("updateJob", sheetRow);
-    const result = await pool.query(
+    await enqueueJob(client,sheetRow);
+    const result = await client.query(
       `update jobs set status = coalesce($2, status), notes = coalesce($3, notes),
-       payment_status = case when coalesce($2, status) = 'completed' then 'paid' else 'unpaid' end,
-       amount_paid = case when coalesce($2, status) = 'completed' then price else 0 end,
        website_overrides = website_overrides || $4::jsonb, updated_at = clock_timestamp()
-       where id = $1 and date between current_date - 7 and current_date + 7 returning *`,
+       where id = $1 and date between (now() at time zone 'America/Chicago')::date - 7 and (now() at time zone 'America/Chicago')::date + 7 returning *`,
       [req.params.id, status, notes, JSON.stringify({ ...(status !== undefined ? { status: true } : {}), ...(notes !== undefined ? { notes: true } : {}) })],
     );
     if (!result.rows[0]) return res.status(404).json({ error: "Job is outside the employee schedule window." });
-    await audit(req.authUser.id, "employee_job_update", "job", req.params.id, { status, notesChanged: notes !== undefined });
+    await audit(req.authUser.id, "employee_job_update", "job", req.params.id, { status, notesChanged: notes !== undefined },client);
+    await client.query("commit");void drainJobs();
     res.json({ ...toJob(result.rows[0]), tipAmount: 0, paymentMethod: undefined });
   } catch (error) {
     next(error);
-  }
+  } finally {await client.query("rollback").catch(()=>{});client.release()}
 });
 
 app.post("/api/employee/earnings", requireDatabase, allowEmployeeOrOwner, async (req, res, next) => {
+  const client=await pool.connect();
   try {
     const subject = await employeeSubject(req);
     const {
@@ -2160,15 +2161,19 @@ app.post("/api/employee/earnings", requireDatabase, allowEmployeeOrOwner, async 
     }
     if (hasUpsell && upsellOutcome === "accepted" && quote <= 0) return res.status(400).json({ error: "An accepted upsell must have a price greater than zero." });
     if (String(upsellDescription).length > 500 || String(upsellNotes).length > 2000) return res.status(400).json({ error: "The upsell details are too long." });
-    const assignment = await pool.query("select * from job_assignments where job_id = $1 and employee_id = $2", [jobId, subject.id]);
+    await client.query("begin");
+    const assignment = await client.query(`select j.status from jobs j join job_assignments ja on j.id=ja.job_id
+    where j.id=$1 and ja.employee_id=$2 and not j.retained_for_payroll
+    for update of j,ja`, [jobId, subject.id]);
+    if(assignment.rows[0]?.status==="canceled")return res.status(409).json({error:"This job was canceled. Refresh your schedule."});
     if (!assignment.rows[0]) return res.status(403).json({ error: "This job is not assigned to this employee." });
-    const existing = await pool.query("select status from earning_submissions where job_id = $1 and employee_id = $2", [jobId, subject.id]);
+    const existing = await client.query("select status from earning_submissions where job_id = $1 and employee_id = $2", [jobId, subject.id]);
     if (["approved", "paid"].includes(existing.rows[0]?.status)) return res.status(409).json({ error: "A finalized earnings record cannot be changed." });
     if (contractSubmissionId) {
-      const contract = await pool.query("select 1 from contract_submissions where id = $1 and employee_id = $2 and job_id = $3 and status <> 'rejected'", [contractSubmissionId, subject.id, jobId]);
+      const contract = await client.query("select 1 from contract_submissions where id = $1 and employee_id = $2 and job_id = $3 and status <> 'rejected'", [contractSubmissionId, subject.id, jobId]);
       if (!contract.rows[0]) return res.status(400).json({ error: "The contract submission was not found." });
     }
-    const result = await pool.query(
+    const result = await client.query(
       `insert into earning_submissions (
          job_id, employee_id, tip_amount, upsell_amount, contract_submission_id,
          upsell_description, upsell_outcome, upsell_quoted_amount, upsell_notes, gas_cost, reimbursement_items, status, owner_note
@@ -2187,14 +2192,16 @@ app.post("/api/employee/earnings", requireDatabase, allowEmployeeOrOwner, async 
         hasUpsell ? quote : 0, hasUpsell ? String(upsellNotes).trim() : "", gas, JSON.stringify(reimbursement.items),
       ],
     );
-    await completeJobAfterEarnings({ db: pool, updateSheet: runSheetAction, jobId });
-    const full = await pool.query(`${earningSelect} where es.id = $1`, [result.rows[0].id]);
-    await audit(req.authUser.id, "submit_earnings", "earning", result.rows[0].id, { jobId, tip, gasCost: gas, hasUpsell, upsellOutcome, upsellQuotedAmount: hasUpsell ? quote : 0, jobMarkedCompleted: true });
+    const notes=typeof req.body.notes==="string"? req.body.notes : undefined;
+    await completeJobAfterEarnings({ db: client, jobId,notes });
+    const full = await client.query(`${earningSelect} where es.id = $1`, [result.rows[0].id]);
+    await audit(req.authUser.id, "submit_earnings", "earning", result.rows[0].id, { jobId, tip, gasCost: gas, hasUpsell, upsellOutcome, upsellQuotedAmount: hasUpsell ? quote : 0, jobMarkedCompleted: true },client);
+    await client.query("commit");void drainJobs();
     void sendPushToRole("owner", { title: "Earnings need approval", body: `${subject.name} submitted earnings${hasUpsell ? " with an upsell" : ""}.`, tag: `earning-${result.rows[0].id}` }).catch(console.error);
-    res.status(201).json(toEarning(full.rows[0]));
+    res.status(201).json({...toEarning(full.rows[0]),syncPending:true});
   } catch (error) {
     next(error);
-  }
+  } finally {await client.query("rollback").catch(()=>{});client.release()}
 });
 
 app.post("/api/employee/upsells", requireDatabase, allowEmployeeOrOwner, async (req, res, next) => {
@@ -2456,24 +2463,25 @@ app.post("/api/owner/earnings/:id/review", requireDatabase, requireOwner, async 
       if (current.rows[0].job_status === "canceled") return res.status(409).json({ error: "Canceled jobs cannot have earnings approved." });
       if (current.rows[0].job_status !== "completed" && !current.rows[0].job_is_due) return res.status(409).json({ error: "Future jobs must be completed before approving their earnings." });
       if (current.rows[0].contract_submission_id && current.rows[0].contract_status !== "approved") return res.status(409).json({ error: "Approve the related contract before approving its bonus." });
-      const latestJob = await client.query("select price from jobs where id = $1 for update", [current.rows[0].job_id]);
+      const latestJob = await client.query("select price,amount_paid from jobs where id = $1 for update", [current.rows[0].job_id]);
       const finalPrice = priceAfterUpsell(latestJob.rows[0].price, current.rows[0].applied_upsell_amount, current.rows[0].upsell_amount);
       const tipAmount = Number(current.rows[0].tip_amount);
-      await runSheetAction("updateJob", {
+      const paid=Number(latestJob.rows[0].amount_paid);
+      const payment=paymentState(finalPrice,paid);
+      await enqueueJob(client,{
         jobId: current.rows[0].job_id,
         status: "completed",
         price: finalPrice,
         tipAmount,
-        paymentStatus: "paid",
-        amountPaid: finalPrice,
+        paymentStatus:payment,amountPaid:paid,
       });
       await client.query("update earning_submissions set applied_upsell_amount = upsell_amount where id = $1", [req.params.id]);
       await client.query(
         `update jobs set status = 'completed', price = $2, tip_amount = $3,
-         payment_status = 'paid', amount_paid = $2,
+         payment_status = $5,
          website_overrides = website_overrides || $4::jsonb, updated_at = clock_timestamp()
          where id = $1`,
-        [current.rows[0].job_id, finalPrice, tipAmount, JSON.stringify({ status: true, price: true, tipAmount: true, paymentStatus: true, amountPaid: true })],
+        [current.rows[0].job_id, finalPrice, tipAmount, JSON.stringify({ status: true, price: true, tipAmount: true, paymentStatus: true }) ,payment],
       );
     }
     await client.query(
@@ -2481,6 +2489,7 @@ app.post("/api/owner/earnings/:id/review", requireDatabase, requireOwner, async 
       [req.params.id, decision, ownerNote, req.authUser.id],
     );
     await client.query("commit");
+    void drainJobs();
     await audit(req.authUser.id, `earning_${decision}`, "earning", req.params.id, { ownerNote });
     const result = await client.query(`${earningSelect} where es.id = $1`, [req.params.id]);
     void sendPushToUsers([current.rows[0].employee_id], { title: `Earnings ${decision}`, body: ownerNote || `Your earnings submission was ${decision}.`, tag: `earning-review-${req.params.id}` }).catch(console.error);
@@ -2821,6 +2830,8 @@ async function startServer() {
   await ensureReimbursementSchema(pool);
   await ensureWorkforce(pool);
   await refreshServiceCommissionRates(pool);
+  void drainJobs();
+  setInterval(drainJobs, 5000).unref();
   app.listen(port, "0.0.0.0", () => {
     console.log(`The Powerwashing Pros dashboard listening on ${port}`);
   });

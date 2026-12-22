@@ -1,7 +1,7 @@
 export async function pruneMissingImportedJobs(client, jobIds, snapshotStartedAt) {
   const params = [jobIds, snapshotStartedAt];
   const missing = `source = 'spreadsheet-import' and not (id = any($1::text[]))
-    and updated_at <= $2::timestamptz`;
+    and sheet_patch is null and updated_at <= $2::timestamptz`;
   const payrollLink = "exists (select 1 from payroll_run_lines where job_id = jobs.id)";
   const eligible = `${missing} and not ${payrollLink}`;
 

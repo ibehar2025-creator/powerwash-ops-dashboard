@@ -20,6 +20,7 @@ export interface Customer {
 }
 
 export interface Job {
+  syncPending?:boolean;
   id: string;
   date: string;
   time: string;

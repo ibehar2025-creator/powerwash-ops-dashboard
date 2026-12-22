@@ -1,6 +1,8 @@
 import type { CrewMember, Customer, Expense, Invoice, Job, Lead, PaymentMethod, ServicePlan } from "../types/business";
 
-export function isoToday(date = new Date()) {
+const businessDate=new Intl.DateTimeFormat("en-CA",{year:"numeric",month:"2-digit",day:"2-digit",timeZone:"America/Chicago"})
+export function isoToday(date?: Date) {
+  if(!date)return businessDate.format(new Date());
   const year = date.getFullYear();
   const month = String(date.getMonth() + 1).padStart(2, "0");
   const day = String(date.getDate()).padStart(2, "0");

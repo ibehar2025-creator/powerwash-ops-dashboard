@@ -41,7 +41,7 @@ test('Postgres sync keeps payroll jobs and payroll amounts when sheet rows disap
   const { PGlite } = await import(process.env.PGLITE_MODULE);
   const db = new PGlite();
   try {
-    await db.exec(`create table jobs (id text primary key, source text not null, status text not null, updated_at timestamptz not null, retained_for_payroll boolean not null default false);
+    await db.exec(`create table jobs (id text primary key, source text not null, status text not null, updated_at timestamptz not null, retained_for_payroll boolean not null default false, sheet_patch jsonb);
       create table payroll_run_lines (job_id text references jobs(id) on delete restrict, amount numeric not null);
       create table sales_credits (job_id text references jobs(id) on delete restrict);
       insert into jobs values

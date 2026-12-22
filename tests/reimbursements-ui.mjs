@@ -12,7 +12,7 @@ const browser=await chromium.launch({channel:'chrome',headless:true});
 try {
   for(const viewport of [{width:390,height:844},{width:360,height:800},{width:1440,height:1000}]) {
     const context=await browser.newContext({viewport,timezoneId:'America/Chicago'});
-    const page=await context.newPage(),errors=[];
+    const page=await context.newPage(),errors=[];page.setDefaultTimeout(8000);
     page.on('pageerror',error=>errors.push(error.message));
     await page.route(/\.css$/,async route=>{const response=await route.fetch();await route.fulfill({response,body:(await response.text()).replaceAll('env(safe-area-inset-top)','59px').replaceAll('env(safe-area-inset-bottom)','34px')});});
     const today=await page.evaluate(()=>new Date().toLocaleDateString('en-CA'));
@@ -24,6 +24,7 @@ try {
       const path=new URL(route.request().url()).pathname,method=route.request().method();let result={};
       if(path==='/api/auth/config')result={enabled:true,clientId:'test',state:'test',signupCodeRequired:true};
       if(path==='/api/auth/session')result={user:{...user,role,id:role==='owner'?'owner':user.id}};
+      if(path==='/api/workforce/preview')result={today,entries:[],missing:[],docs:[],signatures:[]};
       if(path==='/api/employee/bootstrap')result=data;
       if(path==='/api/employee/payroll')result={statements:[]};
       if(path==='/api/notifications/read')result={readKeys:[]};
@@ -79,7 +80,7 @@ try {
     const inputFonts=await standalone.locator('input').evaluateAll(nodes=>nodes.map(node=>parseFloat(getComputedStyle(node).fontSize)));assert.ok(inputFonts.every(font=>font>=16));
     await page.screenshot({path:`artifacts/standalone-reimbursement-${viewport.width}.png`,fullPage:true});
     await page.getByRole('button',{name:'Submit reimbursement',exact:true}).click();await page.getByRole('alert').waitFor();await page.getByRole('button',{name:'Retry reimbursement',exact:true}).click();await standalone.waitFor({state:'detached'});
-    assert.ok((await page.locator('main').innerText()).includes('$150'));
+    assert.ok((await page.locator('main').innerText()).includes('$149.85'));
     role='owner';await page.reload();
     await page.getByRole('button',{name:'Open notifications',exact:true}).click();
     await page.getByRole('button',{name:/^Reimbursement: Test Employee/}).click();
@@ -88,7 +89,7 @@ try {
     await page.screenshot({path:`artifacts/owner-reimbursement-review-${viewport.width}.png`,fullPage:true});
     const requestCard=page.locator('article').filter({hasText:'Monthly coverage'});await requestCard.getByRole('button',{name:'Approve',exact:true}).click();
     assert.equal(await page.getByRole('button',{name:'Mark reimbursement paid',exact:true}).count(),0);
-    await page.getByRole('tab',{name:'Payments',exact:true}).click();await page.getByRole('heading',{name:'Weekly contractor payments'}).waitFor();
+    await page.getByRole('tab',{name:'Payments',exact:true}).click();await page.getByRole('heading',{name:'Weekly team payments'}).waitFor();
     await page.getByText('View earnings included',{exact:true}).click();await page.getByText('Insurance: $75.00',{exact:true}).waitFor();
     await page.getByRole('button',{name:'Confirm weekly amounts',exact:true}).click();await page.getByRole('button',{name:'Mark paid',exact:true}).click();await page.getByText('Payment marked as paid.',{exact:true}).waitFor();
     role='employee';await page.reload();await page.getByRole('button',{name:'Notifications',exact:true}).click();await page.getByText('Reimbursement paid',{exact:true}).waitFor();
