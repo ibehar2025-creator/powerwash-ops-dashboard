@@ -57,6 +57,11 @@ try {
     await page.getByRole('button',{name:'Save classification'}).click();
     await page.getByText('Employee',{exact:true}).first().waitFor();
     assert.equal(workerType,'employee');
+    const records=page.getByRole('tabpanel').locator('summary').filter({hasText:'Employee records'}).first();
+    await records.waitFor();
+    const salesCard=page.locator('article').filter({hasText:'sales@example.invalid'});
+    assert.ok((await records.boundingBox()).y >= (await salesCard.boundingBox()).y + (await salesCard.boundingBox()).height);
+    assert.equal(await page.getByText('Saved.',{exact:true}).count(),0);
     const person=page.locator('article').filter({hasText:'worker@example.invalid'});await person.getByLabel('Pressure washing %',{exact:true}).fill('25');await person.getByRole('button',{name:'Save employee settings'}).click();
     await page.getByRole('button',{name:'Deactivate',exact:true}).click();await page.getByRole('button',{name:'Activate',exact:true}).waitFor();await page.getByRole('button',{name:'Activate',exact:true}).click();
     await page.screenshot({path:`artifacts/team-pay-people-${viewport.width}.png`,fullPage:true});

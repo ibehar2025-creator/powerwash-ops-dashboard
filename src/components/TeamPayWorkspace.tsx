@@ -54,12 +54,14 @@ export function TeamPayWorkspace({ operations, jobs, customerNames, section, onS
       if (next < 0) return; event.preventDefault(); onSection(views[next].id); document.getElementById(`team-pay-tab-${views[next].id}`)?.focus();
     }}><Icon size={17} className="shrink-0" /><span>{label}</span>{id === "review" && pending > 0 && <span className="team-pay-count">{pending}</span>}</button>)}</div>
     {error && <p role="alert" className="rounded-lg bg-rose-50 p-3 text-sm text-rose-700 dark:bg-rose-500/10 dark:text-rose-200">{error}</p>}
-    <Workforce refreshTeam={refresh} visible={section==="people"}><div role="tabpanel" id={`team-pay-panel-${section}`} aria-labelledby={`team-pay-tab-${section}`} className="min-w-0">
-      {section === "people" && <h3 className="mb-4 font-semibold">Field accounts</h3>}
-      {section !== "payments" && <OwnerTeamView section={section} operations={operations} jobs={jobs} customerNames={customerNames} onRefresh={refresh} />}
-      {section === "review" && <OwnerReimbursements requests={operations.reimbursements} earnings={[]} onRefresh={refresh} showPayments={false} />}
-      {(section === "people" || section === "review") && <OwnerSalesPanel section={section} data={sales} onRefresh={refresh} />}
-      {section === "payments" && <PayrollCenter key={paymentRevision} employees={operations.employees} onChanged={async () => { await onRefresh(); await loadSales(); }} />}
-    </div></Workforce>
+    <div role="tabpanel" id={`team-pay-panel-${section}`} aria-labelledby={`team-pay-tab-${section}`} className="min-w-0">
+      <Workforce refreshTeam={refresh} visible={section==="people"}>
+        {section === "people" && <h3 className="mb-4 font-semibold">Field accounts</h3>}
+        {section !== "payments" && <OwnerTeamView section={section} operations={operations} jobs={jobs} customerNames={customerNames} onRefresh={refresh} />}
+        {section === "review" && <OwnerReimbursements requests={operations.reimbursements} earnings={[]} onRefresh={refresh} showPayments={false} />}
+        {(section === "people" || section === "review") && <OwnerSalesPanel section={section} data={sales} onRefresh={refresh} />}
+        {section === "payments" && <PayrollCenter key={paymentRevision} employees={operations.employees} onChanged={async () => { await onRefresh(); await loadSales(); }} />}
+      </Workforce>
+    </div>
   </div>;
 }

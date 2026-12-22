@@ -585,7 +585,6 @@ export function Workforce({
   const [data, set] = useState<Report>();
   const [busy, wait] = useState(false);
   const [error, fail] = useState("");
-  const [message, notify] = useState("");
   const [day, choose] = useState("");
   const [single, limit] = useState(false);
   const [person, select] = useState("");
@@ -612,11 +611,9 @@ export function Workforce({
   async function save(path: string, body: unknown) {
     wait(true);
     fail("");
-    notify("");
     try {
       await salesRequest(api + path, "POST", body);
       reload((n) => n + 1);
-      notify("Saved.");
       if (path === "classify") void refreshTeam().catch(() => undefined);
       return true;
     } catch (e) {
@@ -640,15 +637,15 @@ export function Workforce({
   ).length;
   return (
     <Context.Provider value={{ data, save, busy, error }}>
+      {children}
       {visible && (
-        <div className="workforce mb-4 rounded-lg border bg-white px-4 dark:border-slate-700 dark:bg-slate-900">
+        <div className="workforce mt-4 rounded-lg border bg-white px-4 dark:border-slate-700 dark:bg-slate-900">
           {error && (
             <p role="alert">
               {error}{" "}
               <button onClick={() => reload((n) => n + 1)}>Refresh</button>
             </p>
           )}
-          {message && <p role="status">{message}</p>}
           {data && (
             <details>
               <summary>
@@ -738,7 +735,6 @@ export function Workforce({
           )}
         </div>
       )}
-      {children}
     </Context.Provider>
   );
 }
