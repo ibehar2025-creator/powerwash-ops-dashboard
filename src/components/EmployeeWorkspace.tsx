@@ -256,7 +256,7 @@ export function EmployeeWorkspace({
     const refresh = () => void refreshWorkspace();
     const interval = window.setInterval(() => {
       if (!document.hidden) refresh();
-    }, 90_000);
+    }, 14 * 60_000);
     const dispatchRefresh = () => void refreshWorkspace({ force: true });
     navigator.serviceWorker?.addEventListener("message", dispatchRefresh);
     const payTimer = window.setInterval(() => {
