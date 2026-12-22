@@ -231,6 +231,19 @@ test("PostgreSQL workforce lifecycle and authorization", async (t) => {
     note: "Time correction",
   });
   assert.equal((await admin()).week.resolution, undefined);
+  const revised = (await admin()).days[0];
+  await call("owner", "review", {
+    ...verify,
+    key: revised.key,
+    upsell: 10000,
+    job: "j",
+  });
+  assert.equal((await admin()).week.earned, 5200);
+  await pg.query(
+    "update user_accounts set upsell_commission_pct=.12 where id=$1",
+    [person],
+  );
+  assert.equal((await admin()).week.earned, 5200);
   await call("owner", "classify", { person, kind: "contractor" });
   await call("employee", "mine", null, 403);
   assert.equal((await admin()).days[0].minutes, 420);

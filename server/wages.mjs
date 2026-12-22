@@ -77,7 +77,10 @@ export function wages(
 export function commission(input) {
   return (
     Math.round(
-      (input.standard * 22 + input.first_visit * 32 + input.upsell * 15) / 100,
+      (input.standard * 2200 +
+        input.first_visit * 3200 +
+        input.upsell * Math.round((input.upsell_rate ?? 0.15) * 10000)) /
+        10000,
     ) + input.other
   );
 }

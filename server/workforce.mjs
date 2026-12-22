@@ -38,7 +38,7 @@ async function report(db, day) {
   );
   const entries = await rows(
     db,
-    `select d.*,d.day::text as day,to_jsonb(w) as input,coalesce(j.status='completed' and j.date<=d.day,false) as sale_valid from daily_work d left join wage_inputs w using(person,day) left join jobs j on j.id=w.upsell_job where d.day between $1 and $2`,
+    `select d.*,d.day::text as day,case when w.upsell_rate is null then to_jsonb(w)-'upsell_rate' else to_jsonb(w) end as input,coalesce(j.status='completed' and j.date<=d.day,false) as sale_valid from daily_work d left join wage_inputs w using(person,day) left join jobs j on j.id=w.upsell_job where d.day between $1 and $2`,
     range,
   );
   const jobs = await rows(
@@ -421,18 +421,25 @@ export function installWorkforce(app, pool, requireOwner, push) {
           d.assigned.some((j) => j.status === "completed" && j.accepted),
           "Signed and approved contract required.",
         );
+      let upsellRate = null;
       if (b.upsell) {
         const [job] = await rows(
           db,
-          `select id from jobs where id=$1 and status='completed' and date<=$2`,
-          [b.job, day],
+          `select j.id,ja.upsell_commission_pct from jobs j left join job_assignments ja on ja.job_id=j.id and ja.employee_id=$3 where j.id=$1 and j.status='completed' and j.date<=$2`,
+          [b.job, day, p.id],
         );
         check(job, "Enter the completed upsell job ID.");
+        // Lock in the rate on first verification, including cases where someone else did the work.
+        const previous = d.work.input;
+        upsellRate =
+          previous?.upsell_job === b.job
+            ? (previous.upsell_rate ?? 0.15)
+            : (job.upsell_commission_pct ?? p.upsell_commission_pct);
       }
       await db.query(
-        `insert into wage_inputs(person,day,standard,first_visit,upsell,other,premium,evidence,verified_by,source,upsell_job)
- values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
- on conflict(person,day) do update set standard=$3,first_visit=$4,upsell=$5,other=$6,premium=$7,evidence=$8,verified_by=$9,source=$10,upsell_job=$11,verified_at=now()`,
+        `insert into wage_inputs(person,day,standard,first_visit,upsell,other,premium,evidence,verified_by,source,upsell_job,upsell_rate)
+ values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
+ on conflict(person,day) do update set standard=$3,first_visit=$4,upsell=$5,other=$6,premium=$7,evidence=$8,verified_by=$9,source=$10,upsell_job=$11,upsell_rate=$12,verified_at=now()`,
         [
           p.id,
           day,
@@ -441,6 +448,7 @@ export function installWorkforce(app, pool, requireOwner, push) {
           u.id,
           d.source,
           b.upsell ? b.job : null,
+          upsellRate,
         ],
       );
       await db.query(

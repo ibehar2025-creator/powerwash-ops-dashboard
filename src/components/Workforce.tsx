@@ -23,7 +23,7 @@ type Calculation = {
 const fields = {
   standard: "Completed service at 22% (include performed upsells)",
   first_visit: "Qualifying first visit at 32% (exclude from standard)",
-  upsell: "Approved upsell sold at 15%",
+  upsell: "Approved upsell sold (collected amount)",
   other: "Other creditable straight-time pay",
   premium: "Overtime premium already paid",
 };
@@ -31,7 +31,13 @@ type Money = Record<keyof typeof fields, number>;
 type Day = Calculation & {
   day: string;
   verified: boolean;
-  work?: Entry & { input?: Money & { evidence: string; upsell_job?: string } };
+  work?: Entry & {
+    input?: Money & {
+      evidence: string;
+      upsell_job?: string;
+      upsell_rate?: number;
+    };
+  };
   assigned: {
     id: string;
     service_type: string;
@@ -314,7 +320,9 @@ function Verify({
           under the signed agreement. CRM completion can automatically mark a
           job paid. Verify receipts separately. Exclude tips, reimbursements and
           tax. Use other pay for documented exceptions and sales credits,
-          without double counting.
+          without double counting. Upsells use the seller’s rate on the
+          assignment, or the seller’s profile rate if another worker performed
+          the job. Verify the rate against the signed agreement.
         </p>
         {(Object.keys(fields) as (keyof Money)[]).map((k) => (
           <label key={k}>
@@ -508,7 +516,7 @@ function Review({
                   <p key={j.id}>
                     {j.id} · {j.service_type} · {j.status} · ${j.price} · CRM
                     rates {Math.round(+j.base_commission_pct * 100)}% /{" "}
-                    {Math.round(+j.upsell_commission_pct * 100)}%{" "}
+                    {Math.round(+j.upsell_commission_pct * 10000) / 100}%{" "}
                     {j.accepted && "· Signed contract"}{" "}
                     {Number(j.upsell_amount) > 0 &&
                       "· Upsell $" + j.upsell_amount}
@@ -522,6 +530,15 @@ function Review({
                       {d.work.end_time && "to " + d.work.end_time.slice(0, 5)} ·
                       Meal {d.work.meal} min · Extra {d.work.extra} min
                     </p>
+                    {!!d.work.input?.upsell && (
+                      <p>
+                        Verified upsell rate ·{" "}
+                        {Math.round(
+                          (d.work.input.upsell_rate ?? 0.15) * 10000,
+                        ) / 100}
+                        %
+                      </p>
+                    )}
                     {!d.verified && (
                       <p className="notice">
                         Earnings unverified. The warning assumes no credit until

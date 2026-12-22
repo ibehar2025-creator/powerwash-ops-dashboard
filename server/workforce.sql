@@ -39,6 +39,8 @@ create table if not exists wage_inputs (
  verified_by uuid not null references user_accounts, verified_at timestamptz not null default now(),
  source text not null, primary key(person,day), foreign key(person,day) references daily_work
 );
+-- Keep the verified seller's rate separate from later profile edits.
+alter table wage_inputs add column if not exists upsell_rate numeric(6,4) check(upsell_rate between 0 and 1);
 create table if not exists workforce_events (
  id bigserial primary key, person uuid not null references user_accounts, actor uuid not null references user_accounts,
  day date not null, action text not null, note text not null, snapshot jsonb not null, recorded timestamptz not null default now()

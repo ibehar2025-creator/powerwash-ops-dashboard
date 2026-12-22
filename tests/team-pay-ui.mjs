@@ -31,7 +31,7 @@ try {
       if(path==='/api/workforce/classify'){assert.equal(body.person,'worker');workerType=body.kind;}
       if(path==='/api/owner/operations')result=operations;
       if(path==='/api/owner/sales')result=sales;
-      if(path==='/api/owner/employees/worker'){assert.equal(body.pressureWashingCommissionPct,.25);assert.equal(body.windowWashingCommissionPct,.22);Object.assign(employee,body);profileSaved=true;result=employee;}
+      if(path==='/api/owner/employees/worker'){assert.equal(body.upsellCommissionPct,.1575);assert.equal(body.pressureWashingCommissionPct,.25);assert.equal(body.windowWashingCommissionPct,.22);Object.assign(employee,body);profileSaved=true;result=employee;}
       if(path==='/api/owner/salesmen/sales'){sales.salesmen[0].active=body.active;result=sales.salesmen[0];}
       if(path==='/api/owner/assignments'){assert.equal(body.jobId,'future-job');assert.equal(body.employeeId,'worker');assigned=true;result=operations.assignments[0];}
       if(path==='/api/owner/assignments/future-job/commission'){assert.equal(body.baseCommissionPct,.4);operations.assignments[0].baseCommissionPct=.4;operations.assignments[0].commissionRateSource='manual';commissionSaved=true;result=operations.assignments[0];}
@@ -62,7 +62,9 @@ try {
     const salesCard=page.locator('article').filter({hasText:'sales@example.invalid'});
     assert.ok((await records.boundingBox()).y >= (await salesCard.boundingBox()).y + (await salesCard.boundingBox()).height);
     assert.equal(await page.getByText('Saved.',{exact:true}).count(),0);
-    const person=page.locator('article').filter({hasText:'worker@example.invalid'});await person.getByLabel('Pressure washing %',{exact:true}).fill('25');await person.getByRole('button',{name:'Save employee settings'}).click();
+    const person=page.locator('article').filter({hasText:'worker@example.invalid'});const upsell=person.getByLabel('Upsell %',{exact:true});
+    for(const invalid of ['','-1','100.01','1.234']){await upsell.fill(invalid);assert.ok(await person.getByRole('button',{name:'Save employee settings'}).isDisabled());}
+    await upsell.fill('15.75');await person.getByLabel('Pressure washing %',{exact:true}).fill('25');await person.getByRole('button',{name:'Save employee settings'}).click();
     await page.getByRole('button',{name:'Deactivate',exact:true}).click();await page.getByRole('button',{name:'Activate',exact:true}).waitFor();await page.getByRole('button',{name:'Activate',exact:true}).click();
     await page.screenshot({path:`artifacts/team-pay-people-${viewport.width}.png`,fullPage:true});
     await page.getByRole('tab',{name:'Assignments',exact:true}).click();await page.getByLabel('Assigned employee').selectOption('worker');
