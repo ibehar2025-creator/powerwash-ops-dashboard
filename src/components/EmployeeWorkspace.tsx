@@ -520,13 +520,6 @@ export function EmployeeWorkspace({
     <div className={darkMode ? "field-shell dark" : "field-shell"}>
       <div className="flex min-h-screen bg-slate-100 text-slate-700 dark:bg-slate-950 dark:text-slate-200">
         <aside className="hidden w-64 shrink-0 border-r border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900 lg:block">
-          <div className="mb-6 rounded-lg bg-ink p-4 text-white">
-            <p className="text-sm text-cyan-100">The</p>
-            <h1 className="text-xl font-bold">Powerwashing Pros</h1>
-            <p className="mt-2 text-xs text-slate-300">
-              {isContractor ? "Contractor" : "Team"} field workspace
-            </p>
-          </div>
           <EmployeeNav
             showPortal={isEmployee}
             active={activeTab}

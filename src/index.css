@@ -83,7 +83,7 @@ select {
 .sales-shell { display: grid; grid-template-columns: 250px minmax(0, 1fr); }
 .sales-shell .sidebar { padding: 20px; border-right: 1px solid #cbd5e1; background: #fff; }
 .dark .sales-shell .sidebar { background: #0f172a; border-color: #334155; }
-.sales-shell .brand-card { border-radius: 8px; background: #162431; padding: 16px; }
+
 .sales-shell .app-header { padding: 20px; border-bottom: 1px solid #cbd5e1; background: #fff; }
 .dark .sales-shell .app-header { background: #0f172a; border-color: #334155; }
 .sales-preview-banner { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; padding: calc(12px + env(safe-area-inset-top)) 16px 12px; background: #fef3c7; color: #78350f; font-size: 14px; font-weight: 600; }
