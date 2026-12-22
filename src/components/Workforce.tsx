@@ -524,12 +524,7 @@ function Review({
                 ))}
                 {d.work && (
                   <>
-                    <p>
-                      {stamp(d.work.submitted)} ·{" "}
-                      {d.work.start_time?.slice(0, 5)}{" "}
-                      {d.work.end_time && "to " + d.work.end_time.slice(0, 5)} ·
-                      Meal {d.work.meal} min · Extra {d.work.extra} min
-                    </p>
+                    <p>Submitted {stamp(d.work.submitted)}</p>
                     {!!d.work.input?.upsell && (
                       <p>
                         Verified upsell rate ·{" "}

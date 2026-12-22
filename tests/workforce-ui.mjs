@@ -171,8 +171,12 @@ try {
         "Report time",
       );
       await button("Report time").click();
-      await page.getByLabel("Total worked (hours)").fill("7.5");
-      await button("Submit daily hours").click();
+      await page
+        .getByRole("dialog", { name: "Report time · " + mine.today })
+        .waitFor();
+      assert.equal(await page.locator("dialog input").count(), 1);
+      await page.getByLabel("Total hours worked").fill("7.5");
+      await button("Submit hours").click();
       await page.getByText(/Submitted · 7h 30m/).waitFor();
       await button("Close").click();
       await button("Open profile menu").click();
@@ -205,9 +209,10 @@ try {
       await button("Close").click();
       await button("Request reimbursement").waitFor();
       await button("Report time").click();
-      await page.getByLabel("Total worked (hours)").fill("0");
-      await button("Submit daily hours").click();
-      assert.equal(await page.locator("input[name=zero]:invalid").count(), 1);
+      await page.getByLabel("Total hours worked").fill("0");
+      page.once("dialog", (dialog) => dialog.dismiss());
+      await button("Submit hours").click();
+      assert.ok(!writes.includes("/api/workforce/hours"));
       user.workerType = "contractor";
       await page.reload();
       await button("Request reimbursement").waitFor();

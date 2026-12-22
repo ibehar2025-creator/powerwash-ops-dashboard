@@ -81,72 +81,27 @@ export function WorkForm({
   save: (body: Record<string, unknown>) => void;
   busy: boolean;
 }) {
-  const [minutes, setMinutes] = useState(entry?.minutes);
   function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const f = new FormData(e.currentTarget);
+    const minutes = Math.round(Number(f.get("hours")) * 60);
+    if (
+      minutes === 0 &&
+      !window.confirm("Confirm you worked zero hours on this day?")
+    )
+      return;
     save({
       minutes,
-      meal: Number(f.get("meal")),
-      extra: Number(f.get("extra")),
-      start_time: f.get("start_time"),
-      end_time: f.get("end_time"),
-      confirmed_zero: f.has("zero"),
-      note: f.get("note"),
+      confirmed_zero: minutes === 0,
+      ...(entry ? { note: f.get("note") } : {}),
     });
   }
   return (
     <form className="space-y-4" onSubmit={submit}>
-      <p>
-        Include all required work, setup, cleanup and travel between assigned
-        jobs. Enter times for a single shift when applicable. Split overnight
-        shifts by date.
-      </p>
-      <div className="grid grid-cols-2 gap-3">
-        <label>
-          Start
-          <input
-            type="time"
-            name="start_time"
-            defaultValue={entry?.start_time?.slice(0, 5)}
-          />
-        </label>
-        <label>
-          End
-          <input
-            type="time"
-            name="end_time"
-            defaultValue={entry?.end_time?.slice(0, 5)}
-          />
-        </label>
-        <label>
-          Unpaid meal (min)
-          <input
-            type="number"
-            inputMode="numeric"
-            min="0"
-            max="1440"
-            name="meal"
-            required
-            defaultValue={entry?.meal ?? 0}
-          />
-        </label>
-        <label>
-          Extra work (min)
-          <input
-            type="number"
-            inputMode="numeric"
-            min="0"
-            max="1440"
-            name="extra"
-            required
-            defaultValue={entry?.extra ?? 0}
-          />
-        </label>
-      </div>
       <label>
-        Total worked (hours)
+        Total hours worked
         <input
+          name="hours"
           type="number"
           required
           min="0"
@@ -154,26 +109,11 @@ export function WorkForm({
           step="any"
           inputMode="decimal"
           placeholder="e.g. 7.5"
-          defaultValue={entry ? entry.minutes / 60 : undefined}
-          onChange={(e) =>
-            setMinutes(
-              e.target.value
-                ? Math.round(Number(e.target.value) * 60)
-                : undefined,
-            )
+          defaultValue={
+            entry ? Number((entry.minutes / 60).toFixed(2)) : undefined
           }
         />
       </label>
-      <p>
-        Subtract unpaid meals and count extra work outside the shift once.{" "}
-        {minutes !== undefined && <strong>Reporting {time(minutes)}.</strong>}
-      </p>
-      {minutes === 0 && (
-        <label>
-          <input type="checkbox" name="zero" required /> I confirm I worked zero
-          hours, including any assigned work.
-        </label>
-      )}
       {entry && (
         <label>
           Reason for correction
@@ -181,7 +121,7 @@ export function WorkForm({
         </label>
       )}
       <button disabled={busy} className="primary-button">
-        {entry ? "Save correction" : "Submit daily hours"}
+        {entry ? "Save correction" : "Submit hours"}
       </button>
     </form>
   );
@@ -282,7 +222,7 @@ export function WorkerTools({
         .then((m) => {
           if (active) {
             set(m);
-            choose((d) => d || m.today);
+
             fail("");
           }
         })
@@ -330,6 +270,7 @@ export function WorkerTools({
     if (request === "hours") {
       select(undefined);
       fail("");
+      choose(mine.today);
       open("hours");
       return;
     }
@@ -384,21 +325,6 @@ export function WorkerTools({
             ],
           });
         if (path === "hours") {
-          const clock = (t: unknown) =>
-            Number(String(t).slice(0, 2)) * 60 + Number(String(t).slice(3));
-          const shift = clock(b.end_time) - clock(b.start_time);
-          if (
-            ((b.start_time || b.end_time) &&
-              (!b.start_time ||
-                !b.end_time ||
-                shift < Number(b.meal) ||
-                shift - Number(b.meal) + Number(b.extra) !== b.minutes)) ||
-            Number(b.minutes) + Number(b.meal) > 1440 ||
-            Number(b.extra) > Number(b.minutes)
-          ) {
-            fail("Check your hours, breaks and additional minutes.");
-            return;
-          }
           set({
             ...mine,
             entries: [
@@ -466,7 +392,10 @@ export function WorkerTools({
         </section>
       )}
       {home && !fieldDashboard && (
-        <button className="primary-button gap-2" onClick={() => open("hours")}>
+        <button
+          className="primary-button gap-2"
+          onClick={() => inbox.select("hours")}
+        >
           <Clock3 size={17} />
           Report time
         </button>
@@ -479,18 +408,25 @@ export function WorkerTools({
           Acknowledgment required · {pending.map((d) => d.title).join(" and ")}
         </button>
       )}
+      {home && mine.entries.some((e) => e.day === mine.today) && (
+        <p className="my-2 text-sm text-lagoon">Hours submitted today.</p>
+      )}
       {home &&
-        (!!mine.missing?.length ||
-          mine.entries.some((e) => e.day === mine.today)) && (
-          <p className="my-2 text-sm text-lagoon">
-            {mine.entries.some((e) => e.day === mine.today)
-              ? "Hours submitted today. "
-              : ""}
-            {mine.missing?.length
-              ? "Missing " + mine.missing.length + " workdays."
-              : ""}
-          </p>
-        )}
+        mine.missing
+          ?.filter((m) => m.day < mine.today)
+          .map((m) => (
+            <button
+              key={m.day}
+              className="my-2 mr-2 text-button"
+              onClick={() => {
+                choose(m.day);
+                fail("");
+                open("hours");
+              }}
+            >
+              Missing hours · {m.day}
+            </button>
+          ))}
       {!inbox.open &&
         (view || (!portalActive && required && dismissed !== outstanding)) && (
           <Sheet
@@ -498,7 +434,7 @@ export function WorkerTools({
 
             title={
               doc?.title ??
-              (view === "hours" ? "Daily hours" : "Employee Portal")
+              (view === "hours" ? "Report time · " + day : "Employee Portal")
             }
             close={close}
           >
@@ -529,24 +465,6 @@ export function WorkerTools({
             )}
             {view === "hours" && (
               <>
-                {mine.missing?.map((m) => (
-                  <button
-                    key={m.day}
-                    className="text-button mr-2"
-                    onClick={() => choose(m.day)}
-                  >
-                    Missing · {m.day}
-                  </button>
-                ))}
-                <label>
-                  Work date
-                  <input
-                    type="date"
-                    value={day}
-                    max={mine.today}
-                    onChange={(e) => choose(e.target.value)}
-                  />
-                </label>
                 {entry ? (
                   <p role="status">
                     {entry.reviewed ? "Reviewed" : "Submitted"} ·{" "}
@@ -562,15 +480,6 @@ export function WorkerTools({
                     />
                   )
                 )}
-                <details>
-                  <summary>Submission history</summary>
-                  {mine.entries.map((e) => (
-                    <p key={e.day}>
-                      {e.day} · {time(e.minutes)} ·{" "}
-                      {e.reviewed ? "Reviewed" : "Submitted"}
-                    </p>
-                  ))}
-                </details>
               </>
             )}
             {error && <p role="alert">{error}</p>}

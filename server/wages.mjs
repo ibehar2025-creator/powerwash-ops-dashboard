@@ -23,7 +23,7 @@ export const monday = (day) =>
 export const fingerprint = (data) =>
   createHash("sha256").update(JSON.stringify(data)).digest("hex");
 export function hours(b) {
-  const { minutes, meal, extra, start_time: start, end_time: end } = b;
+  const { minutes, meal = 0, extra = 0, start_time: start, end_time: end } = b;
   check(
     [minutes, meal, extra].every((n) => Number.isInteger(n) && n >= 0) &&
       minutes + meal <= 1440 &&

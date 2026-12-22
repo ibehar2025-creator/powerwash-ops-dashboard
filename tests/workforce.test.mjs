@@ -177,7 +177,7 @@ test("PostgreSQL workforce lifecycle and authorization", async (t) => {
     [person],
   );
   assert.equal((await call("employee", "mine")).missing.length, 1);
-  const work = { day, minutes: 480, meal: 0, extra: 0 };
+  const work = { day, minutes: 480 };
   await call("employee", "hours", { ...work, minutes: 0 }, 400);
   await call("contractor", "hours", work, 403);
   await call("employee", "hours", work);
