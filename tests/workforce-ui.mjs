@@ -103,6 +103,16 @@ try {
         exact: true,
       });
       await dialog.waitFor();
+      async function navigate(name) {
+        if (width < 1024) await button("Open navigation").click();
+        await page
+          .locator("nav")
+          .getByRole("button", { name, exact: true })
+          .click();
+        await page
+          .getByRole("heading", { name, exact: true, level: 1 })
+          .waitFor();
+      }
       const practiceMarkup = await dialog.innerHTML();
       assert.doesNotMatch(
         practiceMarkup,
@@ -110,6 +120,12 @@ try {
       );
       assert.equal(await page.locator(".employee-preview-banner").count(), 0);
       await button("Close").click();
+      await navigate("Employee Portal");
+      await button(/^Employee Protocol/).click();
+      await page.getByRole("dialog", { name: "Employee Protocol" }).waitFor();
+      await button("← Both documents").click();
+      assert.equal(await page.locator("dialog").count(), 0);
+      await navigate("Home");
       await button("Notifications").click();
       await page.getByText("Signature required · Employee Protocol").waitFor();
       await button("Close notifications").click();
@@ -144,6 +160,9 @@ try {
       await button("Notifications").click();
       assert.equal(await page.getByText(/Signature required ·/).count(), 0);
       await button("Close notifications").click();
+      await navigate("Employee Portal");
+      await page.getByText("Both documents acknowledged.").waitFor();
+      await navigate("Home");
       await page.getByText("Tyson", { exact: true }).first().waitFor();
       assert.equal(
         await button("Request reimbursement").evaluate((el) =>
@@ -164,7 +183,9 @@ try {
       await button("Request reimbursement").waitFor();
       await page.getByText("Darnell", { exact: true }).first().waitFor();
       assert.equal(await button("Report time").count(), 0);
+      if (width < 1024) await button("Open navigation").click();
       assert.equal(await button("Employee Portal").count(), 0);
+      if (width < 1024) await button("Home").click();
       assert.deepEqual(
         writes.filter(
           (x) =>
@@ -191,7 +212,9 @@ try {
       await page.reload();
       await button("Request reimbursement").waitFor();
       assert.equal(await button("Report time").count(), 0);
+      if (width < 1024) await button("Open navigation").click();
       assert.equal(await button("Employee Portal").count(), 0);
+      if (width < 1024) await button("Home").click();
       assert.equal(await page.locator("dialog").count(), 0);
       assert.deepEqual(errors, []);
       console.log("Passed at " + width + "px");

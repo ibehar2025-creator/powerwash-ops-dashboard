@@ -255,10 +255,12 @@ import type { SigningInbox } from "../lib/useSigningInbox";
 export function WorkerTools({
   inbox,
 
+  portalActive,
   fieldDashboard = false,
   preview = false,
   home,
 }: {
+  portalActive: boolean;
   fieldDashboard?: boolean;
   preview?: boolean;
 
@@ -409,7 +411,10 @@ export function WorkerTools({
         await salesRequest(api + path, "POST", b);
         reload((n) => n + 1);
       }
-      if (path === "sign") open("portal");
+      if (path === "sign") {
+        if (portalActive) close();
+        else open("portal");
+      }
     } catch (e) {
       fail((e as Error).message);
     } finally {
@@ -423,26 +428,52 @@ export function WorkerTools({
     open(undefined);
     fail("");
   };
+  const documentCards = (["protocol", "policies"] as const).map((key) => {
+    const d = mine.docs.find((x) => x.doc === key);
+    return (
+      <button
+        key={key}
+        className="block w-full rounded-lg border border-slate-200 bg-white p-4 text-left hover:border-lagoon dark:border-slate-700 dark:bg-slate-900 dark:hover:border-lagoon"
+        disabled={!d}
+        onClick={() => inbox.select(key)}
+      >
+        <strong className="flex items-center gap-2 text-base">
+          <BookOpen size={18} className="text-lagoon" />
+          {key === "protocol" ? "Employee Protocol" : "Employee Policies"}
+        </strong>
+        <span className="mt-1 block text-lagoon">
+          {d
+            ? "Version " +
+              d.version +
+              " · " +
+              (signed(d) ? "Acknowledged" : "Read and sign")
+            : "Awaiting publication"}
+        </span>
+      </button>
+    );
+  });
   return (
-    <div className="workforce mb-4">
-      <div className="flex flex-wrap items-center gap-3">
-        <button className="text-button gap-2" onClick={() => open("portal")}>
-          <BookOpen size={17} />
-          Employee Portal
+    <div className="workforce">
+      {portalActive && (
+        <section className="mx-auto max-w-4xl space-y-4">
+          <p className="font-semibold">
+            {required
+              ? "Read and sign the outstanding documents."
+              : "Both documents acknowledged."}
+          </p>
+          <div className="grid gap-4 sm:grid-cols-2">{documentCards}</div>
+          {!view && error && <p role="alert">{error}</p>}
+        </section>
+      )}
+      {home && !fieldDashboard && (
+        <button className="primary-button gap-2" onClick={() => open("hours")}>
+          <Clock3 size={17} />
+          Report time
         </button>
-        {home && !fieldDashboard && (
-          <button
-            className="primary-button gap-2"
-            onClick={() => open("hours")}
-          >
-            <Clock3 size={17} />
-            Report time
-          </button>
-        )}
-      </div>
-      {!!pending.length && (
+      )}
+      {home && !!pending.length && (
         <button
-          className="mt-2 block text-left font-semibold text-amber-700 dark:text-amber-300"
+          className="my-2 block text-left font-semibold text-amber-700 dark:text-amber-300"
           onClick={() => open("portal")}
         >
           Acknowledgment required · {pending.map((d) => d.title).join(" and ")}
@@ -451,7 +482,7 @@ export function WorkerTools({
       {home &&
         (!!mine.missing?.length ||
           mine.entries.some((e) => e.day === mine.today)) && (
-          <p className="mt-2 text-sm text-lagoon">
+          <p className="my-2 text-sm text-lagoon">
             {mine.entries.some((e) => e.day === mine.today)
               ? "Hours submitted today. "
               : ""}
@@ -460,111 +491,91 @@ export function WorkerTools({
               : ""}
           </p>
         )}
-      {!inbox.open && (view || (required && dismissed !== outstanding)) && (
-        <Sheet
-          key={view ?? "portal"}
+      {!inbox.open &&
+        (view || (!portalActive && required && dismissed !== outstanding)) && (
+          <Sheet
+            key={view ?? "portal"}
 
-          title={
-            doc?.title ?? (view === "hours" ? "Daily hours" : "Employee Portal")
-          }
-          close={close}
-        >
-          {required && view !== "hours" && (
-            <div className="notice">
-              {pending.length === 2
-                ? "Please sign both current documents."
-                : "Please sign the remaining document."}
-            </div>
-          )}
-          {(!view || view === "portal") &&
-            (["protocol", "policies"] as const).map((key) => {
-              const d = mine.docs.find((x) => x.doc === key);
-              return (
+            title={
+              doc?.title ??
+              (view === "hours" ? "Daily hours" : "Employee Portal")
+            }
+            close={close}
+          >
+            {required && view !== "hours" && (
+              <div className="notice">
+                {pending.length === 2
+                  ? "Please sign both current documents."
+                  : "Please sign the remaining document."}
+              </div>
+            )}
+            {(!view || view === "portal") && documentCards}
+            {doc && (
+              <>
                 <button
-                  key={key}
-                  className="block w-full rounded-lg border p-4 text-left"
-                  disabled={!d}
-                  onClick={() => inbox.select(key)}
+                  className="text-button"
+                  onClick={() => (portalActive ? close() : open("portal"))}
                 >
-                  <strong>
-                    {key === "protocol"
-                      ? "Employee Protocol"
-                      : "Employee Policies"}
-                  </strong>
-                  <span className="mt-1 block text-lagoon">
-                    {d
-                      ? "Version " +
-                        d.version +
-                        " · " +
-                        (signed(d) ? "Acknowledged" : "Read and sign")
-                      : "Awaiting publication"}
-                  </span>
+                  ← Both documents
                 </button>
-              );
-            })}
-          {doc && (
-            <>
-              <button className="text-button" onClick={() => open("portal")}>
-                ← Both documents
-              </button>
-              <Reader
-                key={doc.doc + doc.version}
-                doc={doc}
-                signed={signed(doc)}
-                busy={busy}
-                save={(b) => save("sign", b)}
-              />
-            </>
-          )}
-          {view === "hours" && (
-            <>
-              {mine.missing?.map((m) => (
-                <button
-                  key={m.day}
-                  className="text-button mr-2"
-                  onClick={() => choose(m.day)}
-                >
-                  Missing · {m.day}
-                </button>
-              ))}
-              <label>
-                Work date
-                <input
-                  type="date"
-                  value={day}
-                  max={mine.today}
-                  onChange={(e) => choose(e.target.value)}
+                <Reader
+                  key={doc.doc + doc.version}
+                  doc={doc}
+                  signed={signed(doc)}
+                  busy={busy}
+                  save={(b) => save("sign", b)}
                 />
-              </label>
-              {entry ? (
-                <p role="status">
-                  {entry.reviewed ? "Reviewed" : "Submitted"} ·{" "}
-                  {time(entry.minutes)} · {stamp(entry.submitted)}. Contact
-                  management for corrections.
-                </p>
-              ) : (
-                day && (
-                  <WorkForm
-                    key={day}
-                    busy={busy}
-                    save={(b) => save("hours", { ...b, day })}
-                  />
-                )
-              )}
-              <details>
-                <summary>Submission history</summary>
-                {mine.entries.map((e) => (
-                  <p key={e.day}>
-                    {e.day} · {time(e.minutes)} ·{" "}
-                    {e.reviewed ? "Reviewed" : "Submitted"}
-                  </p>
+              </>
+            )}
+            {view === "hours" && (
+              <>
+                {mine.missing?.map((m) => (
+                  <button
+                    key={m.day}
+                    className="text-button mr-2"
+                    onClick={() => choose(m.day)}
+                  >
+                    Missing · {m.day}
+                  </button>
                 ))}
-              </details>
-            </>
-          )}
-          {error && <p role="alert">{error}</p>}
-        </Sheet>
-      )}
+                <label>
+                  Work date
+                  <input
+                    type="date"
+                    value={day}
+                    max={mine.today}
+                    onChange={(e) => choose(e.target.value)}
+                  />
+                </label>
+                {entry ? (
+                  <p role="status">
+                    {entry.reviewed ? "Reviewed" : "Submitted"} ·{" "}
+                    {time(entry.minutes)} · {stamp(entry.submitted)}. Contact
+                    management for corrections.
+                  </p>
+                ) : (
+                  day && (
+                    <WorkForm
+                      key={day}
+                      busy={busy}
+                      save={(b) => save("hours", { ...b, day })}
+                    />
+                  )
+                )}
+                <details>
+                  <summary>Submission history</summary>
+                  {mine.entries.map((e) => (
+                    <p key={e.day}>
+                      {e.day} · {time(e.minutes)} ·{" "}
+                      {e.reviewed ? "Reviewed" : "Submitted"}
+                    </p>
+                  ))}
+                </details>
+              </>
+            )}
+            {error && <p role="alert">{error}</p>}
+          </Sheet>
+        )}
     </div>
   );
 }
