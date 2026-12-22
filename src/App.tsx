@@ -1,3 +1,4 @@
+import { NavigationBrand } from "./components/NavigationBrand";
 import {useJobSync} from "./lib/useJobSync"
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ElementType, FormEvent, ReactNode } from "react";
@@ -507,6 +508,7 @@ export default function OwnerDashboard({ onPreviewContractor, onPreviewEmployee,
     <div className={cx("min-h-screen w-full max-w-full overflow-x-hidden", darkMode && "dark")}>
       <div className="flex min-h-screen w-full max-w-full overflow-x-hidden bg-slate-100 text-slate-700 dark:bg-slate-950 dark:text-slate-200">
         <aside className="hidden w-72 shrink-0 border-r border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900 lg:block">
+          <NavigationBrand />
           <nav className="space-y-1">{tabs.filter((tab) => !tab.mobileOnly).map((tab) => { const Icon = tab.icon; return <button key={tab.id} data-testid={`desktop-tab-${tab.id}`} onClick={() => chooseTab(tab.id)} className={cx("nav-item", activeTab === tab.id && "active")}><Icon size={18} /><span>{tab.label}</span></button>; })}</nav>
         </aside>
         <main className="flex min-w-0 max-w-full flex-1 flex-col overflow-x-hidden">
@@ -525,8 +527,8 @@ export default function OwnerDashboard({ onPreviewContractor, onPreviewEmployee,
             <div className="fixed inset-0 z-[60] lg:hidden">
               <button className="absolute inset-0 bg-ink/45" aria-hidden="true" tabIndex={-1} onClick={() => setMobileMenuOpen(false)} />
               <aside className="mobile-drawer relative flex h-full w-[min(86vw,340px)] flex-col border-r border-slate-200 bg-white p-4 shadow-soft dark:border-slate-800 dark:bg-slate-900">
-                <nav className="relative flex flex-col gap-1 overflow-y-auto">
-                  <button className="icon-button absolute right-0 top-0" onClick={() => setMobileMenuOpen(false)} aria-label="Close navigation"><X size={18} /></button>{tabs.map((tab) => { const Icon = tab.icon; return <button key={tab.id} data-testid={`mobile-tab-${tab.id}`} onClick={() => chooseTab(tab.id)} className={cx("nav-item shrink-0", tab.id === "dashboard" && "!w-[calc(100%-3.25rem)]", activeTab === tab.id && "active")}><Icon size={18} /><span>{tab.label}</span></button>; })}</nav>
+                <NavigationBrand onClose={() => setMobileMenuOpen(false)} />
+                <nav className="space-y-1 overflow-y-auto">{tabs.map((tab) => { const Icon = tab.icon; return <button key={tab.id} data-testid={`mobile-tab-${tab.id}`} onClick={() => chooseTab(tab.id)} className={cx("nav-item", activeTab === tab.id && "active")}><Icon size={18} /><span>{tab.label}</span></button>; })}</nav>
               </aside>
             </div>
           )}

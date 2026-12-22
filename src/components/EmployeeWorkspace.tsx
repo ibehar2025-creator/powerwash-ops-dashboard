@@ -1,3 +1,4 @@
+import { NavigationBrand } from "./NavigationBrand";
 import { useJobSync } from "../lib/useJobSync";
 import { useSigningInbox, type SigningInbox } from "../lib/useSigningInbox";
 import { SigningReminders } from "./SigningReminders";
@@ -520,6 +521,7 @@ export function EmployeeWorkspace({
     <div className={darkMode ? "field-shell dark" : "field-shell"}>
       <div className="flex min-h-screen bg-slate-100 text-slate-700 dark:bg-slate-950 dark:text-slate-200">
         <aside className="hidden w-64 shrink-0 border-r border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900 lg:block">
+          <NavigationBrand />
           <EmployeeNav
             showPortal={isEmployee}
             active={activeTab}
@@ -635,20 +637,10 @@ export function EmployeeWorkspace({
             <button
               className="absolute inset-0 bg-ink/45"
               onClick={() => setMenuOpen(false)}
-              aria-label="Close navigation"
+              aria-hidden="true" tabIndex={-1}
             />
-            <aside className="absolute bottom-0 left-0 top-0 w-[min(82vw,320px)] bg-white p-4 shadow-soft dark:bg-slate-900">
-              <div className="mb-5 flex items-center justify-between">
-                <strong className="text-ink dark:text-white">
-                  {isContractor ? "Contractor" : "Employee"} menu
-                </strong>
-                <button
-                  className="icon-button"
-                  onClick={() => setMenuOpen(false)}
-                >
-                  <X size={17} />
-                </button>
-              </div>
+            <aside className="mobile-drawer absolute bottom-0 left-0 top-0 w-[min(86vw,340px)] overflow-y-auto bg-white p-4 shadow-soft dark:bg-slate-900">
+              <NavigationBrand onClose={() => setMenuOpen(false)} />
               <EmployeeNav
                 showPortal={isEmployee}
                 active={activeTab}
