@@ -98,14 +98,23 @@ try {
       await button("Open profile menu").click();
       await button("Business settings").click();
       await button(/Employee Preview/i).click();
-      await button("View notifications").click();
+      const dialog = page.getByRole("dialog", {
+        name: "Employee Portal",
+        exact: true,
+      });
+      await dialog.waitFor();
+      const practiceMarkup = await dialog.innerHTML();
+      assert.doesNotMatch(
+        practiceMarkup,
+        /Preview|View notifications|Practice only|Sign out/i,
+      );
+      assert.equal(await page.locator(".employee-preview-banner").count(), 0);
+      await button("Close").click();
+      await button("Notifications").click();
       await page.getByText("Signature required · Employee Protocol").waitFor();
       await button("Close notifications").click();
-      await button("View notifications").click();
-      assert.equal(await page.getByText(/Signature required ·/).count(), 2);
-      await button("Close notifications").click();
       for (const title of ["Employee Protocol", "Employee Policies"]) {
-        await button("View notifications").click();
+        await button("Notifications").click();
         assert.equal(
           await page.getByText(/Signature required ·/).count(),
           title === "Employee Protocol" ? 2 : 1,
@@ -126,9 +135,11 @@ try {
           .locator("dialog input[name=signature]")
           .fill("Practice Name");
         await button("Sign " + title).click();
+        await dialog.waitFor();
+        if (title === "Employee Protocol") await button("Close").click();
       }
       assert.equal(await page.getByText(/Acknowledged/).count(), 2);
-      assert.equal(await page.getByText(/Tyson signed/).count(), 2);
+      assert.equal(await page.getByText(/Tyson signed/).count(), 0);
       await button("Close").click();
       await button("Notifications").click();
       assert.equal(await page.getByText(/Signature required ·/).count(), 0);
@@ -145,6 +156,7 @@ try {
       await button("Submit daily hours").click();
       await page.getByText(/Submitted · 7h 30m/).waitFor();
       await button("Close").click();
+      await button("Open profile menu").click();
       await button("Return to owner").click();
       await button("Open profile menu").click();
       await button("Contractor preview").click();
@@ -164,6 +176,7 @@ try {
       user.workerType = "employee";
       await page.reload();
       await page.getByText(/Please sign both/).waitFor();
+      assert.equal(await dialog.innerHTML(), practiceMarkup);
       assert.equal(
         await page.locator("dialog").getByText("Report time").count(),
         0,

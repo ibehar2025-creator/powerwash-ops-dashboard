@@ -36,7 +36,7 @@ type Mine = {
   missing?: { day: string }[];
 };
 import { api, time, stamp } from "../lib/workforce";
-import { useAuth } from "../lib/authContext";
+
 export function Sheet({
   title,
   close,
@@ -254,18 +254,17 @@ function Reader({
 import type { SigningInbox } from "../lib/useSigningInbox";
 export function WorkerTools({
   inbox,
-  onExitPreview,
+
   fieldDashboard = false,
   preview = false,
   home,
 }: {
   fieldDashboard?: boolean;
   preview?: boolean;
-  onExitPreview?: () => void;
+
   inbox: SigningInbox;
   home: boolean;
 }) {
-  const { signOut } = useAuth();
   const { setOpen: setInboxOpen } = inbox;
   const [dismissed, dismiss] = useState("");
   const [mine, set] = useState<Mine>();
@@ -466,48 +465,15 @@ export function WorkerTools({
           key={view ?? "portal"}
 
           title={
-            (preview ? "Preview · " : "") +
-            (doc?.title ??
-              (view === "hours" ? "Daily hours" : "Employee Portal"))
+            doc?.title ?? (view === "hours" ? "Daily hours" : "Employee Portal")
           }
           close={close}
         >
-          {preview && (
-            <p className="rounded-lg bg-amber-50 p-3 text-sm text-amber-950">
-              Practice only. Use a sample name. Nothing is saved or sent.
-            </p>
-          )}
-          {preview && view === "portal" && mine.signatures.length > 0 && (
-            <section className="rounded-lg border p-3">
-              <h3 className="font-semibold">Owner notification preview</h3>
-              {mine.signatures.map((s) => (
-                <p key={s.doc} className="mt-2 text-sm">
-                  Tyson signed {mine.docs.find((d) => d.doc === s.doc)?.title} ·
-                  Version {s.version} · {stamp(s.signed)}
-                </p>
-              ))}
-            </section>
-          )}
           {required && view !== "hours" && (
             <div className="notice">
               {pending.length === 2
                 ? "Please sign both current documents."
-                : "Please sign the remaining document."}{" "}
-              <button
-                className="text-button"
-                onClick={() => {
-                  open("portal");
-                  inbox.setOpen(true);
-                }}
-              >
-                View notifications
-              </button>{" "}
-              <button
-                className="text-button ml-3"
-                onClick={() => (preview ? onExitPreview?.() : void signOut())}
-              >
-                {preview ? "Exit preview" : "Sign out"}
-              </button>
+                : "Please sign the remaining document."}
             </div>
           )}
           {(!view || view === "portal") &&
