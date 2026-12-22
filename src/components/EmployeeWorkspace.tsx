@@ -3,7 +3,7 @@ import { SigningReminders } from "./SigningReminders";
 import { WorkerTools } from "./WorkerTools";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent } from "react";
-import { BadgeDollarSign, Bell, BriefcaseBusiness, CalendarDays, Check, ChevronLeft, ChevronRight, DollarSign, FileSignature, Home, MapPinned, Menu, Navigation, Phone, Plus, RefreshCw, Save, Sparkles, X } from "lucide-react";
+import { Clock3, BadgeDollarSign, Bell, BriefcaseBusiness, CalendarDays, Check, ChevronLeft, ChevronRight, DollarSign, FileSignature, Home, MapPinned, Menu, Navigation, Phone, Plus, RefreshCw, Save, Sparkles, X } from "lucide-react";
 import { createEmployeePreview, previewEarnings, previewContract } from "../lib/employeePreview";
 import { ProfileMenu } from "./ProfileMenu";
 import { EmployeePayrollStatements } from "./EmployeePayrollStatements";
@@ -66,7 +66,7 @@ export function EmployeeWorkspace({ preview, contractor=false, onExitPreview }: 
 
   const refreshWorkspace = useCallback((options: { initial?: boolean; force?: boolean } = {}) => {
     if (preview) {
-      setData((current) => current ?? createEmployeePreview(isoToday()));
+      setData((current) => current ?? createEmployeePreview(isoToday(), contractor));
       setInitialLoading(false);
       return Promise.resolve();
     }
@@ -97,7 +97,7 @@ export function EmployeeWorkspace({ preview, contractor=false, onExitPreview }: 
     });
     activeRefresh.current = request;
     return request;
-  }, [preview]);
+  }, [preview, contractor]);
 
   useEffect(() => {
     mounted.current = true;
@@ -149,8 +149,8 @@ export function EmployeeWorkspace({ preview, contractor=false, onExitPreview }: 
   const content = initialLoading ? <div className="grid min-h-[420px] place-items-center"><p className="text-sm font-semibold text-slate-500">Loading your workspace...</p></div>
     : initialError ? <div className="rounded-lg border border-rose-200 bg-rose-50 p-5 text-rose-700"><p className="font-semibold">Employee workspace could not load</p><p className="mt-1 text-sm">{initialError}</p><button className="text-button mt-4" onClick={() => void refreshWorkspace({ initial: true, force: true })}>Try again</button></div>
       : data ? <>
-        {isEmployee && <WorkerTools onExitPreview={onExitPreview} inbox={inbox} preview={preview} home={activeTab==="home"} />}
-        {activeTab === "home" && <><button type="button" className="primary-button mb-5 gap-2" onClick={() => setReimbursementOpen(true)}><Plus size={17} />Request reimbursement</button><EmployeeHome data={data} jobsToday={jobsToday} assignmentMap={assignmentMap} customerMap={customerMap} onJob={setSelectedJob} /></>}
+        {isEmployee && <WorkerTools onExitPreview={onExitPreview} inbox={inbox} preview={preview} home={activeTab==="home"} fieldDashboard />}
+        {activeTab === "home" && <><div className="mb-5 flex flex-wrap items-center gap-2"><button type="button" className="primary-button gap-2" onClick={() => setReimbursementOpen(true)}><Plus size={17} />Request reimbursement</button>{isEmployee && <button type="button" className="primary-button gap-2" onClick={()=>inbox.select("hours")}><Clock3 size={17}/>Report time</button>}</div><EmployeeHome data={data} jobsToday={jobsToday} assignmentMap={assignmentMap} customerMap={customerMap} onJob={setSelectedJob} /></>}
         {activeTab === "schedule" && <EmployeeSchedule jobs={assignedJobs} customerMap={customerMap} onJob={setSelectedJob} />}
         {activeTab === "map" && <Suspense fallback={<div className="grid min-h-80 place-items-center rounded-lg border border-slate-200 bg-white text-sm font-medium text-slate-500 dark:border-slate-800 dark:bg-slate-900">Loading map...</div>}><BusinessMap employeeView customers={data.customers} jobs={assignedJobs} solicitations={[]} onSaveJobCoordinates={async () => undefined} onCreateSolicitation={async () => undefined} onUpdateSolicitation={async () => undefined} onDeleteSolicitation={async () => undefined} /></Suspense>}
         {activeTab === "earnings" && <><EmployeePayrollStatements statements={statements} /><div className="mt-5"><EmployeeEarnings earnings={data.earnings} reimbursements={data.reimbursements} payouts={data.payouts} jobs={assignedJobs} customerMap={customerMap} onSubmit={setEarningsJob} /></div><div className="mt-5"><ReimbursementHistory requests={data.reimbursements ?? []} /></div></>}

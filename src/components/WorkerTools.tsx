@@ -255,9 +255,11 @@ import type { SigningInbox } from "../lib/useSigningInbox";
 export function WorkerTools({
   inbox,
   onExitPreview,
+  fieldDashboard = false,
   preview = false,
   home,
 }: {
+  fieldDashboard?: boolean;
   preview?: boolean;
   onExitPreview?: () => void;
   inbox: SigningInbox;
@@ -265,6 +267,7 @@ export function WorkerTools({
 }) {
   const { signOut } = useAuth();
   const { setOpen: setInboxOpen } = inbox;
+  const [dismissed, dismiss] = useState("");
   const [mine, set] = useState<Mine>();
   const [view, open] = useState<DocumentKey | "portal" | "hours">();
   const [day, choose] = useState("");
@@ -291,6 +294,7 @@ export function WorkerTools({
     }
     function resume() {
       if (!document.hidden) {
+        dismiss("");
         setInboxOpen(false);
         load();
       }
@@ -322,6 +326,12 @@ export function WorkerTools({
   }, [mine, setPending]);
   useEffect(() => {
     if (!request || !mine) return;
+    if (request === "hours") {
+      select(undefined);
+      fail("");
+      open("hours");
+      return;
+    }
     const d = mine.docs.find((item) => item.doc === request);
     select(undefined);
     if (!d) return;
@@ -372,7 +382,22 @@ export function WorkerTools({
               },
             ],
           });
-        if (path === "hours")
+        if (path === "hours") {
+          const clock = (t: unknown) =>
+            Number(String(t).slice(0, 2)) * 60 + Number(String(t).slice(3));
+          const shift = clock(b.end_time) - clock(b.start_time);
+          if (
+            ((b.start_time || b.end_time) &&
+              (!b.start_time ||
+                !b.end_time ||
+                shift < Number(b.meal) ||
+                shift - Number(b.meal) + Number(b.extra) !== b.minutes)) ||
+            Number(b.minutes) + Number(b.meal) > 1440 ||
+            Number(b.extra) > Number(b.minutes)
+          ) {
+            fail("Check your hours, breaks and additional minutes.");
+            return;
+          }
           set({
             ...mine,
             entries: [
@@ -380,6 +405,7 @@ export function WorkerTools({
               ...mine.entries,
             ],
           });
+        }
       } else {
         await salesRequest(api + path, "POST", b);
         reload((n) => n + 1);
@@ -391,9 +417,11 @@ export function WorkerTools({
       wait(false);
     }
   }
+  const outstanding = pending.map((d) => d.doc + "-" + d.version).join("|");
   const required = pending.length > 0;
   const close = () => {
-    open(required ? "portal" : undefined);
+    dismiss(outstanding);
+    open(undefined);
     fail("");
   };
   return (
@@ -403,10 +431,15 @@ export function WorkerTools({
           <BookOpen size={17} />
           Employee Portal
         </button>
-        <button className="text-button gap-2" onClick={() => open("hours")}>
-          <Clock3 size={17} />
-          Daily hours
-        </button>
+        {home && !fieldDashboard && (
+          <button
+            className="primary-button gap-2"
+            onClick={() => open("hours")}
+          >
+            <Clock3 size={17} />
+            Report time
+          </button>
+        )}
       </div>
       {!!pending.length && (
         <button
@@ -416,23 +449,22 @@ export function WorkerTools({
           Acknowledgment required · {pending.map((d) => d.title).join(" and ")}
         </button>
       )}
-      {home && (
-        <button
-          className="mt-2 text-left text-lagoon"
-          onClick={() => open("hours")}
-        >
-          {mine.entries.some((e) => e.day === mine.today)
-            ? "Hours submitted today"
-            : "Submit your hours at the end of each workday"}
-          {mine.missing?.length
-            ? " · Missing " + mine.missing.length + " workdays"
-            : ""}
-        </button>
-      )}
-      {!inbox.open && (view || required) && (
+      {home &&
+        (!!mine.missing?.length ||
+          mine.entries.some((e) => e.day === mine.today)) && (
+          <p className="mt-2 text-sm text-lagoon">
+            {mine.entries.some((e) => e.day === mine.today)
+              ? "Hours submitted today. "
+              : ""}
+            {mine.missing?.length
+              ? "Missing " + mine.missing.length + " workdays."
+              : ""}
+          </p>
+        )}
+      {!inbox.open && (view || (required && dismissed !== outstanding)) && (
         <Sheet
           key={view ?? "portal"}
-          required={required && view !== "hours"}
+
           title={
             (preview ? "Preview · " : "") +
             (doc?.title ??
@@ -440,6 +472,22 @@ export function WorkerTools({
           }
           close={close}
         >
+          {preview && (
+            <p className="rounded-lg bg-amber-50 p-3 text-sm text-amber-950">
+              Practice only. Use a sample name. Nothing is saved or sent.
+            </p>
+          )}
+          {preview && view === "portal" && mine.signatures.length > 0 && (
+            <section className="rounded-lg border p-3">
+              <h3 className="font-semibold">Owner notification preview</h3>
+              {mine.signatures.map((s) => (
+                <p key={s.doc} className="mt-2 text-sm">
+                  Tyson signed {mine.docs.find((d) => d.doc === s.doc)?.title} ·
+                  Version {s.version} · {stamp(s.signed)}
+                </p>
+              ))}
+            </section>
+          )}
           {required && view !== "hours" && (
             <div className="notice">
               {pending.length === 2
@@ -453,9 +501,6 @@ export function WorkerTools({
                 }}
               >
                 View notifications
-              </button>{" "}
-              <button className="text-button" onClick={() => open("hours")}>
-                Report time
               </button>{" "}
               <button
                 className="text-button ml-3"

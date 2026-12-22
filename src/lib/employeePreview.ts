@@ -1,8 +1,8 @@
 import type { EmployeeWorkspaceSnapshot, submitEmployeeContract, submitEmployeeEarnings } from "./api";
 import type { ContractSubmission, EarningSubmission } from "../types/business";
 
-export function createEmployeePreview(today: string): EmployeeWorkspaceSnapshot {
-  const employee = { id: "preview-employee", name: "Darnell", email: "", pictureUrl: "", active: true, baseCommissionPct: 0.22, pressureWashingCommissionPct: 0.31, windowWashingCommissionPct: 0.22, upsellCommissionPct: 0.3, contractBonusPct: 0.1, tipSharePct: 1 };
+export function createEmployeePreview(today: string, contractor = false): EmployeeWorkspaceSnapshot {
+  const employee = { id: "preview-employee", name: contractor ? "Darnell" : "Tyson", email: "", pictureUrl: "", active: true, baseCommissionPct: 0.22, pressureWashingCommissionPct: 0.31, windowWashingCommissionPct: 0.22, upsellCommissionPct: 0.3, contractBonusPct: 0.1, tipSharePct: 1 };
   return {
     employee, preview: true, earnings: [], contracts: [], solicitations: [], payouts: [],
     customers: [{ id: "preview-customer", name: "Sample Customer (practice)", phone: "", email: "", address: "Sample property", notes: "Preview only", insights: [] }],

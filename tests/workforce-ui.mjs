@@ -117,6 +117,10 @@ try {
             .evaluate((el) => el.scrollWidth <= el.clientWidth + 1),
           true,
         );
+        assert.equal(
+          await page.getByText(/End-of-Day Responsibilities/).count(),
+          0,
+        );
         await page.locator("dialog input[type=checkbox]").check();
         await page
           .locator("dialog input[name=signature]")
@@ -124,11 +128,19 @@ try {
         await button("Sign " + title).click();
       }
       assert.equal(await page.getByText(/Acknowledged/).count(), 2);
+      assert.equal(await page.getByText(/Tyson signed/).count(), 2);
       await button("Close").click();
       await button("Notifications").click();
       assert.equal(await page.getByText(/Signature required ·/).count(), 0);
       await button("Close notifications").click();
-      await button("Daily hours").click();
+      await page.getByText("Tyson", { exact: true }).first().waitFor();
+      assert.equal(
+        await button("Request reimbursement").evaluate((el) =>
+          el.nextElementSibling?.textContent.trim(),
+        ),
+        "Report time",
+      );
+      await button("Report time").click();
       await page.getByLabel("Total worked (hours)").fill("7.5");
       await button("Submit daily hours").click();
       await page.getByText(/Submitted · 7h 30m/).waitFor();
@@ -138,7 +150,8 @@ try {
       await button("Contractor preview").click();
       await page.getByText(/Contractor preview - changes/).waitFor();
       await button("Request reimbursement").waitFor();
-      assert.equal(await button("Daily hours").count(), 0);
+      await page.getByText("Darnell", { exact: true }).first().waitFor();
+      assert.equal(await button("Report time").count(), 0);
       assert.equal(await button("Employee Portal").count(), 0);
       assert.deepEqual(
         writes.filter(
@@ -151,10 +164,22 @@ try {
       user.workerType = "employee";
       await page.reload();
       await page.getByText(/Please sign both/).waitFor();
+      assert.equal(
+        await page.locator("dialog").getByText("Report time").count(),
+        0,
+      );
+      await button("Close").click();
+      await button("Request reimbursement").waitFor();
       await button("Report time").click();
       await page.getByLabel("Total worked (hours)").fill("0");
       await button("Submit daily hours").click();
       assert.equal(await page.locator("input[name=zero]:invalid").count(), 1);
+      user.workerType = "contractor";
+      await page.reload();
+      await button("Request reimbursement").waitFor();
+      assert.equal(await button("Report time").count(), 0);
+      assert.equal(await button("Employee Portal").count(), 0);
+      assert.equal(await page.locator("dialog").count(), 0);
       assert.deepEqual(errors, []);
       console.log("Passed at " + width + "px");
     } catch (e) {
